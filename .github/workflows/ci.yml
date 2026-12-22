@@ -1,45 +1,149 @@
-name: CI - Code Quality & Build Check
+name: CI
 
 on:
   push:
-    branches: [main, master, dev]
+    branches: [main, dev]
   pull_request:
-    branches: [main, master, dev]
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: '22'
+  NEXT_TELEMETRY_DISABLED: '1'
 
 jobs:
-  quality-check:
-    name: Code Quality & Integrity
+  quality:
+    name: Formatação, lint, tipos e testes
     runs-on: ubuntu-latest
-
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: ./src
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
         with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: './src/package-lock.json'
+          persist-credentials: false
 
-      - name: Install dependencies
-        run: npm ci
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: src/package-lock.json
 
-      - name: Generate Prisma Client
-        run: npx prisma generate
-
-      - name: Check Prettier Formatting
+      - run: npm ci --no-audit --no-fund
+      - run: npx prisma generate
+      - name: Prettier
         run: npm run format:check
-
-      - name: Run ESLint
+      - name: ESLint
         run: npm run lint
+      - name: TypeScript
+        run: npm run typecheck
+      - name: Testes com cobertura (mínimo 100%)
+        run: npm run test:coverage
 
-      - name: Run Unit Tests
-        run: npm test
+      - name: Resumo da cobertura
+        if: always()
+        run: |
+          if [ -f coverage/coverage-summary.json ]; then
+            node -e "const t=require('./coverage/coverage-summary.json').total;console.log('| Métrica | % |\n| --- | --- |');for(const k of ['statements','branches','functions','lines'])console.log('| '+k+' | '+t[k].pct+' |')" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
-      - name: Build Next.js Project
-        run: npm run build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: src/coverage/
+          retention-days: 7
+
+  build:
+    name: Build do Next.js
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ./src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: src/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx prisma generate
+      - run: npm run build
+
+  audit:
+    name: Dependências vulneráveis
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ./src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: npm audit (produção)
+        run: npm audit --omit=dev --audit-level=high
+
+  docker:
+    name: Imagem Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Build da imagem (sem publicar)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: neei-box:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Verificar que o contentor arranca
+        run: |
+          docker run -d --name neei-box -p 3000:3000 neei-box:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/api/health; then exit 0; fi
+            sleep 2
+          done
+          docker logs neei-box
+          exit 1
+
+  deploy:
+    name: Deploy no Coolify
+    needs: [quality, build, audit, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Chamar o webhook de deploy
+        env:
+          COOLIFY_WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+        run: |
+          if [ -z "$COOLIFY_WEBHOOK" ] || [ -z "$COOLIFY_TOKEN" ]; then
+            echo "COOLIFY_WEBHOOK ou COOLIFY_TOKEN não estão definidos. O deploy fica a cargo do auto-deploy do Coolify." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          curl -fsS --retry 3 --max-time 30 \
+            -H "Authorization: Bearer $COOLIFY_TOKEN" \
+            "$COOLIFY_WEBHOOK"
