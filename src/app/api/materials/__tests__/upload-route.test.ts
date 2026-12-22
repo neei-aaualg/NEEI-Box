@@ -120,7 +120,18 @@ describe('POST /api/materials/upload', () => {
     expect((await res.json()).error).toContain('500');
   });
 
-  it('rejects executables', async () => {
+  it.each([
+    'setup.exe',
+    'setup.EXE',
+    'setup.exe.',
+    'setup.exe  ',
+    'setup.exe._',
+  ])('rejects executables named %j', async (name) => {
+    const res = await upload({ ...baseFields, original_name: name });
+    expect(res.status).toBe(415);
+  });
+
+  it('rejects executables hidden in the file name when original_name is absent', async () => {
     expect((await upload(baseFields, pdf('setup.exe'))).status).toBe(415);
   });
 

@@ -171,7 +171,7 @@ export function sanitizeFileName(fileName: string): string {
 
   const cleaned = normalized
     .replace(/[^A-Za-z0-9._-]+/g, '_')
-    .replace(/^_+|_+$/g, '');
+    .replace(/^[_.]+|[_.]+$/g, '');
 
   if (!cleaned || /^\.+$/.test(cleaned)) return 'ficheiro';
 

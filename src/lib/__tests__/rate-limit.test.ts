@@ -3,6 +3,7 @@ import {
   rateLimit,
   clientIpFromHeaders,
   resetRateLimits,
+  normalizeIp,
 } from '@/lib/rate-limit';
 
 describe('rateLimit', () => {
@@ -57,10 +58,14 @@ describe('rateLimit', () => {
     expect(rateLimit('old', 1, 1_000).allowed).toBe(true);
   });
 
-  it('clears every bucket when the key cap is reached', () => {
-    for (let i = 0; i < 50_000; i++) rateLimit(`flood-${i}`, 1, 600_000);
-    rateLimit('next', 1, 600_000);
-    expect(rateLimit('flood-0', 1, 600_000).allowed).toBe(true);
+  it('evicts only the oldest windows when the key cap is reached', () => {
+    rateLimit('victim-old', 1, 600_000);
+    for (let i = 0; i < 49_998; i++) rateLimit(`flood-${i}`, 1, 600_000);
+    rateLimit('victim-new', 1, 600_000);
+    rateLimit('trigger', 1, 600_000);
+    // The oldest key was evicted, the newest one keeps its counter.
+    expect(rateLimit('victim-old', 1, 600_000).allowed).toBe(true);
+    expect(rateLimit('victim-new', 1, 600_000).allowed).toBe(false);
   });
 });
 
@@ -85,6 +90,23 @@ describe('clientIpFromHeaders', () => {
     expect(clientIpFromHeaders(new Headers({ 'x-forwarded-for': ' , ' }))).toBe(
       'unknown'
     );
+  });
+
+  it('groups IPv6 clients by /64 prefix', () => {
+    expect(
+      clientIpFromHeaders(new Headers({ 'x-real-ip': '2001:DB8:1:2:aaaa::1' }))
+    ).toBe('2001:db8:1:2::/64');
+    expect(normalizeIp('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(normalizeIp('::1')).toBe('0:0:0:0::/64');
+    expect(normalizeIp('2001:db8:1:2:3:4:5:6')).toBe('2001:db8:1:2::/64');
+  });
+
+  it('normalizes the forwarded hop too', () => {
+    expect(
+      clientIpFromHeaders(
+        new Headers({ 'x-forwarded-for': '1.1.1.1, 2001:db8:9:9::5' })
+      )
+    ).toBe('2001:db8:9:9::/64');
   });
 
   it('returns unknown when no address is present', () => {

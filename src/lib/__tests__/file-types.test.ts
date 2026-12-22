@@ -5,6 +5,7 @@ import {
   getFileTypeMeta,
   getFileNameFromWebUrl,
   sanitizeFileName,
+  isBlockedUploadExtension,
   IMAGE_EXTENSIONS,
 } from '@/lib/file-types';
 
@@ -313,7 +314,14 @@ describe('sanitizeFileName', () => {
     );
   });
 
-  it('handles names that consist of only an extension-like string', () => {
-    expect(sanitizeFileName('.hidden')).toBe('.hidden');
+  it('strips leading and trailing dots so no dotfiles or hidden extensions are stored', () => {
+    expect(sanitizeFileName('.hidden')).toBe('hidden');
+    expect(sanitizeFileName('setup.exe.')).toBe('setup.exe');
+    expect(sanitizeFileName('setup.exe ._')).toBe('setup.exe');
+  });
+
+  it('refuses executable and installer extensions at upload', () => {
+    expect(isBlockedUploadExtension('EXE')).toBe(true);
+    expect(isBlockedUploadExtension('pdf')).toBe(false);
   });
 });

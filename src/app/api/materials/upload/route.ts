@@ -81,7 +81,15 @@ export async function POST(request: Request) {
       cleanText(file.name, LIMITS.fileName) ||
       'material';
 
-    if (isBlockedUploadExtension(getFileExtension(originalName))) {
+    // Check both the name the user sent and the one written to disk, so
+    // tricks such as "setup.exe." or "setup.exe " cannot slip through.
+    const safeName = sanitizeFileName(originalName);
+    if (
+      isBlockedUploadExtension(
+        getFileExtension(originalName.replace(/[.\s]+$/, ''))
+      ) ||
+      isBlockedUploadExtension(getFileExtension(safeName))
+    ) {
       return jsonError('Este tipo de ficheiro não é aceite.', 415);
     }
 
@@ -108,7 +116,7 @@ export async function POST(request: Request) {
     }
 
     const isAdmin = user.role === 'ADMIN';
-    const relativePath = `${user.id}/${crypto.randomUUID()}-${sanitizeFileName(originalName)}`;
+    const relativePath = `${user.id}/${crypto.randomUUID()}-${safeName}`;
 
     let stored: { storagePath: string; webUrl: string };
     try {
