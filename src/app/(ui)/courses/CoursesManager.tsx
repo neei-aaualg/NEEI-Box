@@ -81,7 +81,7 @@ export default function CoursesManager({
         const data = await res.json();
 
         if (!res.ok) {
-          setErrorMsg(data.error || 'Erro ao atualizar.');
+          setErrorMsg(data.error || 'Não foi possível guardar as alterações.');
         } else {
           setCourses((prev) =>
             prev.map((c) => (c.id === editingCourse.id ? data : c))
@@ -98,7 +98,9 @@ export default function CoursesManager({
         const data = await res.json();
 
         if (!res.ok) {
-          setErrorMsg(data.error || 'Erro ao criar.');
+          setErrorMsg(
+            data.error || 'Não foi possível criar a unidade curricular.'
+          );
         } else {
           setCourses((prev) => [data, ...prev]);
           setIsFormModalOpen(false);
@@ -106,7 +108,9 @@ export default function CoursesManager({
         }
       }
     } catch {
-      setErrorMsg('Erro de comunicação com o servidor.');
+      setErrorMsg(
+        'Sem ligação ao servidor. Verifica a internet e tenta outra vez.'
+      );
     } finally {
       setLoading(false);
     }
@@ -123,14 +127,18 @@ export default function CoursesManager({
 
       if (!res.ok) {
         const data = await res.json();
-        setErrorMsg(`Erro ao eliminar: ${data.error || 'Falha ao eliminar.'}`);
+        setErrorMsg(
+          data.error || 'Não foi possível eliminar a unidade curricular.'
+        );
       } else {
         setCourses((prev) => prev.filter((c) => c.id !== deletingCourse.id));
         setDeletingCourse(null);
         router.refresh();
       }
     } catch {
-      setErrorMsg('Erro de comunicação ao eliminar.');
+      setErrorMsg(
+        'Sem ligação ao servidor. Verifica a internet e tenta outra vez.'
+      );
     } finally {
       setLoading(false);
     }
@@ -175,10 +183,10 @@ export default function CoursesManager({
       <div className="mb-9 flex flex-col items-start justify-between gap-5 sm:flex-row sm:items-end">
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-zinc-900 sm:text-4xl dark:text-white">
-            Unidades Curriculares
+            Unidades curriculares
           </h1>
           <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-            Explora os materiais de estudo partilhados pela comunidade NEEI.
+            Escolhe uma cadeira para veres os materiais partilhados.
           </p>
         </div>
 
@@ -201,7 +209,7 @@ export default function CoursesManager({
                 d="M12 4.5v15m7.5-7.5h-15"
               />
             </svg>
-            Nova Unidade Curricular
+            Nova unidade curricular
           </button>
         )}
       </div>
@@ -225,7 +233,7 @@ export default function CoursesManager({
           </svg>
           <input
             type="search"
-            placeholder="Pesquisar por nome..."
+            placeholder="Procurar cadeira"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Pesquisar unidades curriculares"
@@ -241,16 +249,16 @@ export default function CoursesManager({
             className="h-11 flex-1 rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none transition-shadow focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 dark:border-white/10 dark:bg-night-900 dark:text-white"
           >
             <option value="all" className="bg-white dark:bg-night-900">
-              Todos os Anos
+              Todos os anos
             </option>
             <option value="1" className="bg-white dark:bg-night-900">
-              1º Ano
+              1.º ano
             </option>
             <option value="2" className="bg-white dark:bg-night-900">
-              2º Ano
+              2.º ano
             </option>
             <option value="3" className="bg-white dark:bg-night-900">
-              3º Ano
+              3.º ano
             </option>
           </select>
 
@@ -261,13 +269,13 @@ export default function CoursesManager({
             className="h-11 flex-1 rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none transition-shadow focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 dark:border-white/10 dark:bg-night-900 dark:text-white"
           >
             <option value="all" className="bg-white dark:bg-night-900">
-              Todos os Semestres
+              Todos os semestres
             </option>
             <option value="1" className="bg-white dark:bg-night-900">
-              1º Semestre
+              1.º semestre
             </option>
             <option value="2" className="bg-white dark:bg-night-900">
-              2º Semestre
+              2.º semestre
             </option>
           </select>
         </div>
@@ -286,7 +294,8 @@ export default function CoursesManager({
       {filteredCourses.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 py-16 text-center dark:border-zinc-700">
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            Ainda não há unidades curriculares correspondentes.
+            Nenhuma cadeira corresponde a esta pesquisa. Experimenta outro nome
+            ou limpa os filtros.
           </p>
         </div>
       ) : (
@@ -301,7 +310,7 @@ export default function CoursesManager({
                   id={`courses-section-${section.year}-${section.semester}`}
                   className="inline-flex items-center rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-800 ring-1 ring-brand-100 dark:bg-brand-950 dark:text-brand-300 dark:ring-brand-900"
                 >
-                  {section.year}º Ano · {section.semester}º Semestre
+                  {section.year}.º ano, {section.semester}.º semestre
                 </h2>
                 <div
                   aria-hidden="true"
@@ -327,10 +336,10 @@ export default function CoursesManager({
                       </div>
                       <div className="flex gap-1.5">
                         <span className="inline-flex items-center rounded-full bg-brand-50 px-2.5 py-1 text-[10px] font-semibold text-brand-800 ring-1 ring-brand-100 dark:bg-brand-950 dark:text-brand-300 dark:ring-brand-900">
-                          {course.year}º Ano
+                          {course.year}.º ano
                         </span>
                         <span className="inline-flex items-center rounded-full bg-zinc-100 px-2.5 py-1 text-[10px] font-semibold text-zinc-600 dark:bg-white/5 dark:text-zinc-300">
-                          {course.semester}º Sem
+                          {course.semester}.º semestre
                         </span>
                       </div>
                     </div>
@@ -416,7 +425,7 @@ export default function CoursesManager({
 
       {/* Modal Criar / Editar */}
       {isFormModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-night-950/60 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-night-950/60 p-3 backdrop-blur-sm sm:items-center sm:p-4">
           <div
             role="dialog"
             aria-modal="true"
@@ -425,12 +434,12 @@ export default function CoursesManager({
                 ? 'Editar unidade curricular'
                 : 'Criar nova unidade curricular'
             }
-            className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-night-900"
+            className="max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-night-900"
           >
             <h2 className="mb-5 text-lg font-bold text-zinc-900 dark:text-white">
               {editingCourse
-                ? 'Editar Unidade Curricular'
-                : 'Criar Nova Unidade Curricular'}
+                ? 'Editar unidade curricular'
+                : 'Nova unidade curricular'}
             </h2>
 
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
@@ -448,7 +457,7 @@ export default function CoursesManager({
                   htmlFor="course-name"
                   className="text-xs font-medium text-zinc-700 dark:text-zinc-300"
                 >
-                  Nome da Unidade Curricular
+                  Nome
                 </label>
                 <input
                   id="course-name"
@@ -478,13 +487,13 @@ export default function CoursesManager({
                     className="h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none transition-shadow focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 dark:border-white/10 dark:bg-night-950 dark:text-white"
                   >
                     <option value={1} className="bg-white dark:bg-night-950">
-                      1º Ano
+                      1.º ano
                     </option>
                     <option value={2} className="bg-white dark:bg-night-950">
-                      2º Ano
+                      2.º ano
                     </option>
                     <option value={3} className="bg-white dark:bg-night-950">
-                      3º Ano
+                      3.º ano
                     </option>
                   </select>
                 </div>
@@ -505,10 +514,10 @@ export default function CoursesManager({
                     className="h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none transition-shadow focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 dark:border-white/10 dark:bg-night-950 dark:text-white"
                   >
                     <option value={1} className="bg-white dark:bg-night-950">
-                      1º Semestre
+                      1.º semestre
                     </option>
                     <option value={2} className="bg-white dark:bg-night-950">
-                      2º Semestre
+                      2.º semestre
                     </option>
                   </select>
                 </div>
@@ -541,7 +550,7 @@ export default function CoursesManager({
 
       {/* Modal Confirmação de Eliminação */}
       {deletingCourse && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-night-950/60 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-night-950/60 p-3 backdrop-blur-sm sm:items-center sm:p-4">
           <div
             role="alertdialog"
             aria-modal="true"
@@ -566,14 +575,14 @@ export default function CoursesManager({
             </div>
 
             <h3 className="mb-2 text-base font-bold text-zinc-900 dark:text-white">
-              Eliminar Unidade Curricular?
+              Eliminar unidade curricular?
             </h3>
             <p className="mb-6 text-sm text-zinc-600 dark:text-zinc-400">
-              Tens a certeza que pretendes eliminar{' '}
+              Vais eliminar{' '}
               <span className="font-semibold text-zinc-900 dark:text-white">
                 &quot;{deletingCourse.name}&quot;
               </span>
-              ? Esta ação não pode ser desfeita.
+              , com todos os materiais e ficheiros. Isto não pode ser desfeito.
             </p>
 
             <div className="flex justify-center gap-3">

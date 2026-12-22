@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import ThemeToggle from '@/components/ThemeToggle';
 
 interface HeaderProps {
@@ -14,11 +14,26 @@ interface HeaderProps {
 export default function Header({ user, isAdmin }: HeaderProps) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [openedAt, setOpenedAt] = useState(pathname);
   const [loggingOut, setLoggingOut] = useState(false);
+
+  // Close the mobile menu after navigating to another page.
+  if (menuOpen && openedAt !== pathname) {
+    setMenuOpen(false);
+  }
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
 
   const navItems = [
     { href: '/', label: 'Início' },
-    ...(user ? [{ href: '/courses', label: 'Unidades Curriculares' }] : []),
+    ...(user ? [{ href: '/courses', label: 'Unidades curriculares' }] : []),
     ...(isAdmin ? [{ href: '/admin', label: 'Administração' }] : []),
   ];
 
@@ -29,46 +44,35 @@ export default function Header({ user, isAdmin }: HeaderProps) {
     setLoggingOut(true);
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
-    } catch {
     } finally {
-      // Hard navigation ensures root layout and header clear the session state.
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-      window.location.href = '/login';
+      // A full page load clears every bit of session state in the layout.
+      window.location.assign('/login');
     }
   };
 
+  const toggleMenu = () => {
+    setOpenedAt(pathname);
+    setMenuOpen((open) => !open);
+  };
+
   return (
-    <header className="sticky top-0 z-40 border-b border-zinc-200/70 bg-white/80 backdrop-blur-xl dark:border-white/5 dark:bg-night-950/80">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-        <div className="flex items-center gap-6 sm:gap-8">
+    <header className="sticky top-0 z-40 border-b border-zinc-200/70 bg-white/85 pt-[env(safe-area-inset-top)] backdrop-blur-xl dark:border-white/5 dark:bg-night-950/85">
+      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="flex min-w-0 items-center gap-6 lg:gap-8">
           <Link
             href="/"
-            className="group flex items-center gap-2 rounded-lg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-600"
-            aria-label="NEEI-Box — Início"
+            className="flex shrink-0 items-center gap-2 rounded-lg"
+            aria-label="NEEI-Box, página inicial"
           >
             <Image
               src="/neei-logo-transp.png"
-              alt="NEEI-Box"
+              alt=""
               width={140}
               height={90}
               priority
-              className="h-8 w-auto object-contain sm:h-9 lg:h-[2.35rem] drop-shadow-[0_0_2.5px_rgba(34,211,238,0.25)]"
+              className="h-8 w-auto object-contain sm:h-9"
             />
-            <span className="inline-flex items-center gap-1 rounded-full border border-brand-500/20 bg-brand-500/10 px-2 py-0.5 text-[10px] font-semibold tracking-tight text-brand-700 backdrop-blur-xs transition-all duration-200 group-hover:border-brand-500/40 group-hover:bg-brand-500/15 group-hover:text-brand-800 sm:text-[11px] dark:border-brand-400/25 dark:bg-brand-400/10 dark:text-brand-300 dark:group-hover:border-brand-400/40 dark:group-hover:bg-brand-400/15 dark:group-hover:text-brand-200">
-              <svg
-                aria-hidden="true"
-                className="h-2.5 w-2.5 text-brand-600 transition-transform duration-200 group-hover:scale-110 sm:h-3 sm:w-3 dark:text-brand-400"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="m21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9"
-                />
-              </svg>
+            <span className="font-display text-base font-bold tracking-tight text-brand-950 dark:text-white">
               Box
             </span>
           </Link>
@@ -82,9 +86,9 @@ export default function Header({ user, isAdmin }: HeaderProps) {
                 key={item.href}
                 href={item.href}
                 aria-current={isActive(item.href) ? 'page' : undefined}
-                className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                className={`rounded-full px-3.5 py-2 text-sm font-medium transition-colors ${
                   isActive(item.href)
-                    ? 'bg-brand-50 text-brand-800 dark:bg-brand-950 dark:text-brand-200'
+                    ? 'bg-brand-50 text-brand-900 dark:bg-brand-950 dark:text-brand-200'
                     : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-white'
                 }`}
               >
@@ -94,67 +98,37 @@ export default function Header({ user, isAdmin }: HeaderProps) {
           </nav>
         </div>
 
-        <div className="flex items-center gap-2">
-          <ThemeToggle />
-
+        <div className="flex shrink-0 items-center gap-2">
           <a
             href="https://neei.online"
-            className="group inline-flex h-9 items-center gap-1.5 rounded-full border border-zinc-200/80 bg-zinc-50/70 px-3 text-xs font-medium text-zinc-700 transition-all hover:border-brand-300 hover:bg-brand-50 hover:text-brand-900 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:border-brand-800 dark:hover:bg-brand-950/40 dark:hover:text-brand-200"
-            title="Voltar ao site do NEEI (neei.online)"
+            className="hidden h-10 items-center rounded-full px-3 text-sm font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 sm:inline-flex dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-white"
           >
-            <svg
-              aria-hidden="true"
-              className="h-3.5 w-3.5 text-zinc-500 transition-transform group-hover:-translate-x-0.5 dark:text-zinc-400"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18"
-              />
-            </svg>
-            <span className="hidden sm:inline">Voltar ao site do NEEI</span>
-            <span className="sm:hidden">NEEI</span>
+            Site do NEEI
           </a>
+
+          <ThemeToggle />
 
           {user ? (
             <>
-              <span className="hidden max-w-44 truncate rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-600 lg:block dark:bg-white/5 dark:text-zinc-400">
+              <span
+                className="hidden max-w-48 truncate text-xs text-zinc-500 lg:block dark:text-zinc-400"
+                title={user.email}
+              >
                 {user.email}
               </span>
               <button
                 type="button"
                 onClick={handleLogout}
                 disabled={loggingOut}
-                title="Terminar sessão"
-                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-zinc-200 px-3.5 text-xs font-medium text-zinc-700 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-60 dark:border-white/10 dark:text-zinc-300 dark:hover:border-red-900/50 dark:hover:bg-red-950/30 dark:hover:text-red-400"
+                className="hidden h-10 items-center rounded-full border border-zinc-200 px-4 text-sm font-medium text-zinc-700 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-60 md:inline-flex dark:border-white/10 dark:text-zinc-300 dark:hover:border-red-900/50 dark:hover:bg-red-950/30 dark:hover:text-red-300"
               >
-                <svg
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9"
-                  />
-                </svg>
-                <span className="hidden sm:inline">
-                  {loggingOut ? 'A sair...' : 'Sair'}
-                </span>
+                {loggingOut ? 'A sair…' : 'Sair'}
               </button>
             </>
           ) : (
             <Link
               href="/login"
-              className="inline-flex h-9 items-center rounded-full bg-brand-900 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-brand-800 dark:bg-brand-500 dark:text-night-950 dark:hover:bg-brand-400"
+              className="inline-flex h-10 items-center rounded-full bg-brand-900 px-4 text-sm font-semibold text-white transition-colors hover:bg-brand-800 dark:bg-brand-500 dark:text-night-950 dark:hover:bg-brand-400"
             >
               Entrar
             </Link>
@@ -162,10 +136,11 @@ export default function Header({ user, isAdmin }: HeaderProps) {
 
           <button
             type="button"
-            onClick={() => setMenuOpen((open) => !open)}
+            onClick={toggleMenu}
             aria-expanded={menuOpen}
-            aria-label="Abrir menu de navegação"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-zinc-100 md:hidden dark:text-zinc-300 dark:hover:bg-white/5"
+            aria-controls="menu-movel"
+            aria-label={menuOpen ? 'Fechar menu' : 'Abrir menu'}
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full text-zinc-700 transition-colors hover:bg-zinc-100 md:hidden dark:text-zinc-300 dark:hover:bg-white/5"
           >
             <svg
               aria-hidden="true"
@@ -195,56 +170,52 @@ export default function Header({ user, isAdmin }: HeaderProps) {
 
       {menuOpen && (
         <nav
-          className="border-t border-zinc-200/70 bg-white/95 px-4 py-3 md:hidden dark:border-white/5 dark:bg-night-950/95"
+          id="menu-movel"
           aria-label="Navegação móvel"
+          className="max-h-[calc(100dvh-4rem)] overflow-y-auto border-t border-zinc-200/70 bg-white px-4 pb-5 pt-3 md:hidden dark:border-white/5 dark:bg-night-950"
         >
-          <div className="flex flex-col gap-1">
-            <a
-              href="https://neei.online"
-              className="mb-1 flex items-center justify-between rounded-xl border border-zinc-200/80 bg-zinc-50 px-4 py-2.5 text-sm font-medium text-zinc-800 transition-colors hover:bg-brand-50 hover:text-brand-900 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 dark:hover:bg-brand-950/40 dark:hover:text-brand-200"
-            >
-              <span className="flex items-center gap-2">
-                <svg
-                  aria-hidden="true"
-                  className="h-4 w-4 text-zinc-500 dark:text-zinc-400"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18"
-                  />
-                </svg>
-                Voltar ao site do NEEI
-              </span>
-              <span className="text-xs text-zinc-400 dark:text-zinc-500">
-                neei.online
-              </span>
-            </a>
+          <ul className="flex flex-col gap-1">
             {navItems.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setMenuOpen(false)}
-                aria-current={isActive(item.href) ? 'page' : undefined}
-                className={`rounded-xl px-4 py-2.5 text-sm font-medium transition-colors ${
-                  isActive(item.href)
-                    ? 'bg-brand-50 text-brand-800 dark:bg-brand-950 dark:text-brand-200'
-                    : 'text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/5'
-                }`}
-              >
-                {item.label}
-              </Link>
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  onClick={() => setMenuOpen(false)}
+                  aria-current={isActive(item.href) ? 'page' : undefined}
+                  className={`flex min-h-12 items-center rounded-xl px-4 text-base font-medium ${
+                    isActive(item.href)
+                      ? 'bg-brand-50 text-brand-900 dark:bg-brand-950 dark:text-brand-200'
+                      : 'text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-white/5'
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              </li>
             ))}
-            {user && (
-              <p className="px-4 pt-2 text-xs text-zinc-500 dark:text-zinc-400">
+            <li>
+              <a
+                href="https://neei.online"
+                className="flex min-h-12 items-center rounded-xl px-4 text-base font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-white/5"
+              >
+                Site do NEEI
+              </a>
+            </li>
+          </ul>
+
+          {user && (
+            <div className="mt-4 border-t border-zinc-200/70 pt-4 dark:border-white/5">
+              <p className="truncate px-4 text-sm text-zinc-500 dark:text-zinc-400">
                 Sessão iniciada como {user.email}
               </p>
-            )}
-          </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="mt-3 flex min-h-12 w-full items-center justify-center rounded-xl border border-zinc-200 text-base font-medium text-zinc-800 hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-60 dark:border-white/10 dark:text-zinc-200 dark:hover:bg-red-950/30 dark:hover:text-red-300"
+              >
+                {loggingOut ? 'A sair…' : 'Terminar sessão'}
+              </button>
+            </div>
+          )}
         </nav>
       )}
     </header>

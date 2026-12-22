@@ -17,6 +17,7 @@ interface Props {
   course: Pick<Course, 'id' | 'name'>;
   initialMaterials: Material[];
   isAdmin: boolean;
+  maxFileSizeMb: number;
   fetchError?: string;
 }
 
@@ -80,6 +81,7 @@ export default function MaterialsManager({
   course,
   initialMaterials,
   isAdmin,
+  maxFileSizeMb,
   fetchError,
 }: Props) {
   const router = useRouter();
@@ -176,12 +178,12 @@ export default function MaterialsManager({
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!file) {
-      setErrorMsg('Por favor, seleciona um ficheiro.');
+      setErrorMsg('Escolhe um ficheiro para enviar.');
       return;
     }
 
-    if (file.size > 50 * 1024 * 1024) {
-      setErrorMsg('O ficheiro selecionado excede o limite máximo de 50 MB.');
+    if (file.size > maxFileSizeMb * 1024 * 1024) {
+      setErrorMsg(`O ficheiro passa do limite de ${maxFileSizeMb} MB.`);
       return;
     }
 
@@ -207,7 +209,7 @@ export default function MaterialsManager({
       const resData = await response.json();
 
       if (!response.ok) {
-        throw new Error(resData.error || 'Falha ao enviar ficheiro.');
+        throw new Error(resData.error || 'Não foi possível enviar o ficheiro.');
       }
 
       setMaterials((prev) => [resData.material as Material, ...prev]);
@@ -217,7 +219,11 @@ export default function MaterialsManager({
       setFile(null);
       router.refresh();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erro no upload.');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível enviar o ficheiro.'
+      );
     } finally {
       setUploading(false);
     }
@@ -238,7 +244,9 @@ export default function MaterialsManager({
       const resData = await response.json();
 
       if (!response.ok) {
-        throw new Error(resData.error || 'Erro ao atualizar o estado.');
+        throw new Error(
+          resData.error || 'Não foi possível aprovar o material.'
+        );
       }
 
       if (resData.deleted) {
@@ -252,7 +260,10 @@ export default function MaterialsManager({
       }
       router.refresh();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Erro desconhecido';
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Algo correu mal. Tenta outra vez.';
       alert(`Erro: ${message}`);
     } finally {
       setActionLoading(false);
@@ -270,13 +281,19 @@ export default function MaterialsManager({
 
       const resData = await response.json();
 
-      if (!response.ok) throw new Error(resData.error || 'Erro ao eliminar');
+      if (!response.ok)
+        throw new Error(
+          resData.error || 'Não foi possível eliminar o material.'
+        );
 
       setMaterials((prev) => prev.filter((m) => m.id !== deletingMaterial.id));
       setDeletingMaterial(null);
       router.refresh();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Erro desconhecido';
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Algo correu mal. Tenta outra vez.';
       alert(`Erro: ${message}`);
     } finally {
       setActionLoading(false);
@@ -308,7 +325,7 @@ export default function MaterialsManager({
             d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18"
           />
         </svg>
-        Unidades Curriculares
+        Unidades curriculares
       </Link>
 
       {/* Cabeçalho */}
@@ -318,7 +335,8 @@ export default function MaterialsManager({
             {course.name}
           </h1>
           <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-            Explora ou submete materiais de estudo para esta unidade curricular.
+            Descarrega o que precisas ou partilha os teus apontamentos desta
+            cadeira.
           </p>
         </div>
 
@@ -343,7 +361,7 @@ export default function MaterialsManager({
               d="M12 4.5v15m7.5-7.5h-15"
             />
           </svg>
-          Adicionar Material
+          Partilhar material
         </button>
       </div>
 
@@ -409,7 +427,7 @@ export default function MaterialsManager({
           </svg>
           <input
             type="search"
-            placeholder="Pesquisar materiais..."
+            placeholder="Procurar material"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Pesquisar materiais"
@@ -504,10 +522,10 @@ export default function MaterialsManager({
         <div className="rounded-2xl border border-dashed border-zinc-300 py-16 text-center dark:border-zinc-700">
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
             {statusFilter !== 'all'
-              ? 'Não há materiais com este estado.'
+              ? 'Nenhum material com este estado.'
               : selectedTag || searchQuery
-                ? 'Não há materiais que correspondam aos filtros selecionados.'
-                : 'Ainda não há materiais disponíveis para esta unidade curricular.'}
+                ? 'Nenhum material corresponde aos filtros. Limpa-os para veres tudo.'
+                : 'Ainda ninguém partilhou nada nesta cadeira. Podes ser o primeiro.'}
           </p>
         </div>
       ) : (
@@ -550,7 +568,7 @@ export default function MaterialsManager({
                     rel="noopener noreferrer"
                     className="inline-flex h-9 items-center gap-1.5 rounded-full bg-brand-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-brand-800 dark:bg-brand-500 dark:text-night-950 dark:hover:bg-brand-400"
                   >
-                    Ver Material
+                    Abrir
                     <svg
                       aria-hidden="true"
                       className="h-3.5 w-3.5"
@@ -614,15 +632,15 @@ export default function MaterialsManager({
 
       {/* Modal: Upload de Material */}
       {isUploadModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-night-950/60 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-night-950/60 p-3 backdrop-blur-sm sm:items-center sm:p-4">
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Submeter material"
-            className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-night-900"
+            aria-label="Partilhar material"
+            className="max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-night-900"
           >
             <h2 className="mb-5 text-lg font-bold text-zinc-900 dark:text-white">
-              Submeter Material
+              Partilhar material
             </h2>
 
             <form onSubmit={handleUpload} className="flex flex-col gap-4">
@@ -640,7 +658,7 @@ export default function MaterialsManager({
                   htmlFor="material-title"
                   className="text-xs font-medium text-zinc-700 dark:text-zinc-300"
                 >
-                  Título do Material
+                  Título
                 </label>
                 <input
                   id="material-title"
@@ -658,7 +676,7 @@ export default function MaterialsManager({
                   id="material-tags-label"
                   className="text-xs font-medium text-zinc-700 dark:text-zinc-300"
                 >
-                  Etiquetas (Opcional)
+                  Etiquetas (opcional)
                 </span>
                 {allCourseTags.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-xs text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
@@ -748,7 +766,8 @@ export default function MaterialsManager({
                         Clica para escolher um ficheiro
                       </span>
                       <span className="text-[11px] text-zinc-400">
-                        PDF, DOCX, PPTX, XLSX, ZIP, imagens… (máx. 10 MB)
+                        PDF, DOCX, PPTX, XLSX, ZIP ou imagens, até{' '}
+                        {maxFileSizeMb} MB
                       </span>
                     </>
                   )}
@@ -785,7 +804,7 @@ export default function MaterialsManager({
 
       {/* Modal: Confirmar Eliminação */}
       {deletingMaterial && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-night-950/60 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-night-950/60 p-3 backdrop-blur-sm sm:items-center sm:p-4">
           <div
             role="alertdialog"
             aria-modal="true"
@@ -810,14 +829,14 @@ export default function MaterialsManager({
             </div>
 
             <h3 className="mb-2 text-base font-bold text-zinc-900 dark:text-white">
-              Eliminar Material?
+              Eliminar material?
             </h3>
             <p className="mb-6 text-sm text-zinc-600 dark:text-zinc-400">
-              Tens a certeza que pretendes eliminar{' '}
+              Vais eliminar{' '}
               <span className="font-semibold text-zinc-900 dark:text-white">
                 &quot;{deletingMaterial.title}&quot;
               </span>
-              ?
+              . O ficheiro também é apagado e isto não pode ser desfeito.
             </p>
 
             <div className="flex justify-center gap-3">

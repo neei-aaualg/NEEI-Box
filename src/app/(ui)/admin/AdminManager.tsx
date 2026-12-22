@@ -408,7 +408,7 @@ export default function AdminManager({
               d="M17.982 18.725A7.488 7.488 0 0012 15.75a7.488 7.488 0 00-5.982 2.975m11.963 0a9 9 0 10-11.963 0m11.963 0A8.966 8.966 0 0112 21a8.966 8.966 0 01-5.982-2.275M15 9.75a3 3 0 11-6 0 3 3 0 016 0z"
             />
           </svg>
-          Painel de Administração
+          Administração
         </span>
         <h1 className="mt-4 text-3xl font-bold tracking-tight text-zinc-900 sm:text-4xl dark:text-white">
           {activeTab === 'admins'
@@ -508,7 +508,7 @@ export default function AdminManager({
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-base font-bold text-zinc-900 dark:text-white">
-                  Adicionar / Promover Administrador
+                  Adicionar administrador
                 </h2>
                 <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
                   Introduz o email institucional de um membro. Terá permissões
@@ -627,7 +627,7 @@ export default function AdminManager({
                         d="M12 4.5v15m7.5-7.5h-15"
                       />
                     </svg>
-                    Tornar Administrador
+                    Tornar administrador
                   </>
                 )}
               </button>
@@ -810,7 +810,7 @@ export default function AdminManager({
                                 d="M19.5 12h-15"
                               />
                             </svg>
-                            Remover Admin
+                            Retirar cargo
                           </button>
                         ) : (
                           <button
@@ -833,7 +833,7 @@ export default function AdminManager({
                                 d="M12 4.5v15m7.5-7.5h-15"
                               />
                             </svg>
-                            Promover a Admin
+                            Tornar administrador
                           </button>
                         )}
                       </div>
@@ -987,7 +987,7 @@ export default function AdminManager({
 
       {/* Modal: Confirmar Eliminação de Material */}
       {deletingMaterial && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-night-950/60 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-night-950/60 p-3 backdrop-blur-sm sm:items-center sm:p-4">
           <div
             role="alertdialog"
             aria-modal="true"
@@ -1012,7 +1012,7 @@ export default function AdminManager({
             </div>
 
             <h3 className="mb-2 text-base font-bold text-zinc-900 dark:text-white">
-              Eliminar Material?
+              Eliminar material?
             </h3>
             <p className="mb-6 text-sm text-zinc-600 dark:text-zinc-400">
               Tens a certeza que pretendes eliminar{' '}
@@ -1045,7 +1045,7 @@ export default function AdminManager({
 
       {/* Modal: Confirmar Despromoção de Administrador */}
       {demotingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-night-950/60 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-night-950/60 p-3 backdrop-blur-sm sm:items-center sm:p-4">
           <div
             role="alertdialog"
             aria-modal="true"
@@ -1070,7 +1070,7 @@ export default function AdminManager({
             </div>
 
             <h3 className="mb-2 text-base font-bold text-zinc-900 dark:text-white">
-              Remover Administrador?
+              Retirar cargoistrador?
             </h3>
             <p className="mb-6 text-sm text-zinc-600 dark:text-zinc-400">
               Tens a certeza que pretendes retirar o cargo de administrador a{' '}
