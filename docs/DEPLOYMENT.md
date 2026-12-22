@@ -1,115 +1,133 @@
-# Deploy do NEEI-Box em produção (Coolify)
+# Deploy no Coolify
 
-Guia de deploy da arquitetura **auto-hospedada** atual. O NEEI-Box corre numa
-única imagem Docker gerida pelo [Coolify](https://coolify.io): UI, API, base de
-dados (PostgreSQL), ficheiros (volume) e envio de emails (SMTP) — sem serviços
-SaaS externos.
+Este guia monta o NEEI-Box de raiz num servidor com Coolify. No fim tens a
+aplicação, um PostgreSQL e um volume para os ficheiros, com deploy a partir
+do GitHub.
 
-> Guia curto e operacional: [`COOLIFY.md`](../COOLIFY.md).
-
----
-
-## 1. Visão geral do deploy
+## Como funciona
 
 ```
-git push/PR → GitHub Actions (format · lint · build) → Coolify (build + deploy)
-                                                             │
-                HEALTHCHECK (30s) ──► GET /api/health ─────────┘
+push para main → GitHub Actions (formatação, lint, tipos, testes, build, Docker)
+               → webhook do Coolify → build do Dockerfile → contentor novo
+               → health check em /api/health
 ```
 
-- O Dockerfile é **multi-stage** (`node:22-alpine`), com `output: 'standalone'`
-  e o binário **Prisma incluído** na imagem final (para `prisma db push`).
-- No arranque, se `DATABASE_URL` estiver definida, a app corre
-  `prisma db push --skip-generate` — as tabelas (`profiles`, `courses`,
-  `materials`, `sessions`, `otp_tokens`) são criadas/sincronizadas sozinhas.
-- O Docker `HEALTHCHECK` (30s/5s×10/3 retries) valida `GET /api/health`.
+A imagem é construída a partir do `Dockerfile` da raiz (`node:22-alpine`,
+multi-stage, `output: 'standalone'`). Ao arrancar, o contentor corre
+`prisma migrate deploy` e depois o servidor Next.js. O Docker verifica
+`GET /api/health` a cada 30 segundos.
 
----
+## 1. Base de dados
 
-## 2. Criar a base de dados PostgreSQL
+No projeto do Coolify: New Resource, Database, PostgreSQL.
 
-No Coolify, Project → **+ New Resource → Database → PostgreSQL**:
+1. Dá-lhe um nome, por exemplo `neei-box-db`, e arranca-a.
+2. Copia a Internal Connection String. Vai ser o `DATABASE_URL`.
 
-1. Dá-lhe um nome (ex. `neei-box-db`) e clica **Start/Deploy**.
-2. Copia a **Internal Connection String**, ex.:
-   `postgresql://postgres:password@neei-box-db:5432/postgres?schema=public`
-   — vais usá-la em `DATABASE_URL`.
+Ativa os backups agendados na página da base de dados.
 
----
+## 2. Aplicação
 
-## 3. Configurar o volume persistente (uploads)
+New Resource, Application, a partir do repositório GitHub, com o branch
+`main` e build pack Dockerfile. O Dockerfile está na raiz do repositório e a
+aplicação escuta na porta 3000.
 
-Na aplicação NEEI-Box no Coolify → **Storages / Persistent Storage**:
+## 3. Volume para os ficheiros
 
-- **Name:** `neei-box-uploads`
-- **Destination Path:** `/app/uploads`
+Na aplicação, em Persistent Storage, cria um volume:
 
-Garante que os ficheiros partilhados sobrevivem a reinícios e atualizações.
+- Name: `neei-box-uploads`
+- Destination Path: `/app/uploads`
 
----
+Sem isto, os ficheiros desaparecem a cada deploy. Inclui este volume nos
+backups.
 
 ## 4. Variáveis de ambiente
 
-Configura no Coolify (Environment Variables):
+Em Environment Variables:
 
 ```env
-# Base de dados
-DATABASE_URL=postgresql://postgres:password@neei-box-db:5432/postgres?schema=public
-
-# Armazenamento local e limites
+DATABASE_URL=postgresql://postgres:<password>@neei-box-db:5432/postgres?schema=public
 UPLOAD_DIR=/app/uploads
 MAX_FILE_SIZE_MB=50
 MAX_STORAGE_LIMIT_GB=8
 
-# Envio dos códigos OTP (Microsoft 365 idêntico ao siteneei)
 SMTP_HOST=smtp.office365.com
 SMTP_PORT=587
 SMTP_USER=neei@aaualg.pt
-SMTP_PASS=sua-password-ou-app-token
+SMTP_PASS=<password ou app password>
 SMTP_FROM="NEEI – AAUAlg <neei@aaualg.pt>"
 
-# (Opcional) Resend API para envio transacional direto
-# RESEND_API_KEY=re_...
-# RESEND_FROM="NEEI-Box <no-reply@neei.online>"
-
-# Administradores iniciais (emails separados por vírgula)
-ADMIN_EMAILS="a79994@ualg.pt"
+ADMIN_EMAILS=a12345@ualg.pt
 ```
 
-> As antigas `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-> **já não existem** no projeto — podem ser removidas.
+Marca `SMTP_PASS` e `DATABASE_URL` como secretas. A descrição de cada
+variável está no [README](../README.md#variáveis-de-ambiente).
 
----
+Com Microsoft 365, a conta precisa de ter SMTP AUTH ativo no centro de
+administração. Sem isso o envio falha com `535 5.7.139`.
 
-## 5. Deploy e health-check
+## 5. Ligar o deploy à CI
 
-1. No Coolify, liga o repositório GitHub e escolhe o branch `main`.
-2. Clica **Deploy** — o Coolify compila o Dockerfile e arranca o contentor.
-3. Verifica:
-   - `GET <dominio>/api/health` → `{"status":"ok",...}`;
-   - o login com `aXXXXX@ualg.pt` envia o código OTP e entra;
-   - o upload de um ficheiro aparece em `/admin` e, após aprovação, fica visível.
+Há duas opções.
 
----
+### Opção A: deploy só com a CI verde (recomendado)
 
-## 6. Manutenção
+1. No Coolify, na aplicação, desliga o Auto Deploy.
+2. Em Webhooks copia o Deploy Webhook.
+3. Em Keys & Tokens, nas definições do Coolify, cria um API token com
+   permissão de deploy.
+4. No GitHub, em Settings, Environments, cria o environment `production` e
+   adiciona os secrets:
+   - `COOLIFY_WEBHOOK`: o URL do passo 2
+   - `COOLIFY_TOKEN`: o token do passo 3
 
-- **Schema:** `prisma db push` automático no arranque; também disponível no
-  terminal do contentor (`npx prisma db push`).
-- **Backups:** agenda backups da BD (Coolify → Base de dados) e do volume
-  `neei-box-uploads`.
-- **Config da imagem:** `docker compose`/`deploy` do Coolify usa o `Dockerfile`
-  da raiz — alterações de runtime vivem nas env vars acima.
+O job "Deploy no Coolify" da CI chama o webhook depois de todos os outros
+passarem. Podes ainda exigir aprovação manual no environment `production`.
 
-## 7. Problemas comuns
+### Opção B: auto-deploy do Coolify
 
-| Sintoma | Causa provável | Solução |
+Deixa o Auto Deploy ligado e não definas os secrets. O Coolify faz deploy a
+cada push para `main`, mesmo que a CI falhe. O job de deploy da CI deteta
+que não há secrets e não faz nada.
+
+## 6. Primeiro deploy
+
+Faz Deploy no Coolify e confirma:
+
+- `https://<domínio>/api/health` responde `{"status":"ok",...}`;
+- o login com um email da UAlg recebe o código e entra;
+- um ficheiro enviado aparece em `/admin` e, depois de aprovado, na página
+  da cadeira.
+
+## Migrações
+
+O contentor corre `prisma migrate deploy` a cada arranque. Para alterar o
+schema, cria uma migração em local:
+
+```bash
+cd src
+npx prisma migrate dev --name descricao-da-alteracao
+```
+
+Faz commit da pasta nova em `src/prisma/migrations/`. O próximo deploy
+aplica-a.
+
+Bases de dados antigas, criadas com `prisma db push`, não têm histórico de
+migrações e o `migrate deploy` falha com P3005. O entrypoint trata disso uma
+vez: sincroniza o schema com `db push` sem `--accept-data-loss` (recusa
+qualquer alteração que apague dados) e marca as migrações existentes como
+aplicadas.
+
+## Problemas comuns
+
+| Sintoma | Causa provável | O que fazer |
 | --- | --- | --- |
-| API devolve `401` em tudo | `DATABASE_URL` errada ou BD sem tabelas | Confirma a *internal connection string* e que `prisma db push` correu |
-| Login sem receber email | SMTP ausente/errado | Configura `SMTP_*`; sem SMTP, o código sai no log (`[AUTH-DEV]`) |
-| Upload devolve `413`/`507` | Ficheiro >50 MB ou volume cheio (8 GB) | Reduz o ficheiro ou aumenta o limite |
-| Aplicação reinicia com dados apagados | Volume não montado | Cria *persistent storage* `/app/uploads` |
-
----
-
-Cobertura completa de decisões e diagramas: [`README.md`](../README.md).
+| A API devolve 401 em tudo | `DATABASE_URL` errada ou tabelas em falta | Confirma a connection string e procura erros do Prisma nos logs do arranque |
+| O login diz que não conseguiu enviar o código | SMTP mal configurado | Confirma `SMTP_*`. Com Microsoft 365, ativa o SMTP AUTH na conta |
+| Erro 535 5.7.139 nos logs | Autenticação SMTP recusada | Password errada ou SMTP AUTH desligado na conta |
+| Envio de ficheiro devolve 413 | Ficheiro acima de `MAX_FILE_SIZE_MB` | Ficheiro mais pequeno ou aumenta o limite |
+| Envio de ficheiro devolve 507 | Espaço total esgotado | Aumenta `MAX_STORAGE_LIMIT_GB` ou o disco |
+| Ficheiros desaparecem depois de um deploy | Volume não montado | Cria o volume em `/app/uploads` |
+| Erros "Server Reference ID did not match" nos logs | Bots a testar Server Actions que a aplicação não tem | Podes ignorar |
+| Muitos 429 atrás de um proxy | Todos os pedidos parecem vir do mesmo IP | Confirma que o proxy do Coolify envia `X-Real-IP` ou `X-Forwarded-For` |

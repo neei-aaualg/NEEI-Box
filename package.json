@@ -2,16 +2,16 @@
   "name": "neei-box",
   "version": "1.0.0",
   "private": true,
-  "description": "NEEI-Box: Reposit\u00f3rio de Materiais do NEEI-AAUAlg",
+  "description": "NEEI-Box: repositório de materiais do NEEI-AAUAlg",
   "scripts": {
     "dev": "npm run dev --prefix src",
     "build": "npm run build --prefix src",
     "start": "npm run start --prefix src",
     "lint": "npm run lint --prefix src",
-    "prisma": "npm run --prefix src prisma",
     "typecheck": "npm run typecheck --prefix src",
     "test": "npm run test --prefix src",
     "test:coverage": "npm run test:coverage --prefix src",
-    "check": "npm run check --prefix src"
+    "check": "npm run check --prefix src",
+    "format:check": "npm run format:check --prefix src"
   }
 }
