@@ -5,38 +5,64 @@ export type RateLimitResult = {
 
 type WindowEntry = {
   count: number;
+  limit: number;
   resetAt: number;
 };
 
-// In-memory fixed-window counters keyed by identifier (IP, email, user id).
+// In-memory fixed-window counters.
 //
 // The app runs as a single Next.js standalone container, so a process-local
 // store is enough. If it ever runs on more than one instance, move this to a
 // shared store such as Redis.
-const buckets = new Map<string, WindowEntry>();
+//
+// Keys are split into two stores with their own caps: per-IP keys (cheap for
+// an attacker to multiply) and per-account keys (email, user id). Flooding
+// one store with new IPs can therefore never evict the counters that protect
+// an account.
+const ipBuckets = new Map<string, WindowEntry>();
+const accountBuckets = new Map<string, WindowEntry>();
 
-// Hard cap on tracked keys so a flood of identifiers cannot grow the map
-// without bound. At the cap only the oldest windows are evicted (a Map keeps
-// insertion order); live counters are never wiped all at once, so filling the
-// map cannot be used to reset someone else's limit.
 const MAX_BUCKETS = 50_000;
 const EVICT_BATCH = 5_000;
 const SWEEP_INTERVAL_MS = 60_000;
 let lastSweep = Date.now();
 
-function sweepExpired(now: number) {
-  if (now - lastSweep < SWEEP_INTERVAL_MS && buckets.size < MAX_BUCKETS) {
-    return;
+function storeFor(key: string) {
+  return key.startsWith('proxy:') || key.includes(':ip:')
+    ? ipBuckets
+    : accountBuckets;
+}
+
+// Drops expired windows. If a store is still full, evicts the oldest windows
+// that are not currently blocking anyone, and only then the oldest blocked
+// ones, so live limits are the last thing to go.
+function sweep(store: Map<string, WindowEntry>, now: number) {
+  for (const [key, entry] of store) {
+    if (entry.resetAt <= now) store.delete(key);
   }
-  lastSweep = now;
-  for (const [key, entry] of buckets) {
-    if (entry.resetAt <= now) buckets.delete(key);
-  }
-  if (buckets.size < MAX_BUCKETS) return;
+  if (store.size < MAX_BUCKETS) return;
+
   let toEvict = EVICT_BATCH;
-  for (const key of buckets.keys()) {
-    if (toEvict-- <= 0) break;
-    buckets.delete(key);
+  for (const [key, entry] of store) {
+    if (toEvict <= 0) return;
+    if (entry.count < entry.limit) {
+      store.delete(key);
+      toEvict--;
+    }
+  }
+  for (const key of store.keys()) {
+    if (toEvict-- <= 0) return;
+    store.delete(key);
+  }
+}
+
+function maybeSweep(store: Map<string, WindowEntry>, now: number) {
+  if (now - lastSweep >= SWEEP_INTERVAL_MS) {
+    lastSweep = now;
+    sweep(ipBuckets, now);
+    sweep(accountBuckets, now);
+  } else if (store.size >= MAX_BUCKETS) {
+    sweep(store, now);
   }
 }
 
@@ -47,11 +73,12 @@ export function rateLimit(
 ): RateLimitResult {
   if (limit <= 0) return { allowed: false, retryAfterMs: windowMs };
   const now = Date.now();
-  sweepExpired(now);
+  const store = storeFor(key);
+  maybeSweep(store, now);
 
-  const existing = buckets.get(key);
+  const existing = store.get(key);
   if (!existing || existing.resetAt <= now) {
-    buckets.set(key, { count: 1, resetAt: now + windowMs });
+    store.set(key, { count: 1, limit, resetAt: now + windowMs });
     return { allowed: true };
   }
 
@@ -64,7 +91,8 @@ export function rateLimit(
 }
 
 export function resetRateLimits() {
-  buckets.clear();
+  ipBuckets.clear();
+  accountBuckets.clear();
 }
 
 // Resolves the client address behind the reverse proxy (Traefik on Coolify).

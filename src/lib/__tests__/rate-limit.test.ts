@@ -58,14 +58,44 @@ describe('rateLimit', () => {
     expect(rateLimit('old', 1, 1_000).allowed).toBe(true);
   });
 
-  it('evicts only the oldest windows when the key cap is reached', () => {
-    rateLimit('victim-old', 1, 600_000);
-    for (let i = 0; i < 49_998; i++) rateLimit(`flood-${i}`, 1, 600_000);
-    rateLimit('victim-new', 1, 600_000);
+  it('evicts open windows before blocked ones when a store is full', () => {
+    // A blocked account counter, then a flood of open IP-style windows in
+    // the same (account) store.
+    rateLimit('login:victim@ualg.pt', 1, 600_000);
+    rateLimit('login:victim@ualg.pt', 1, 600_000);
+    for (let i = 0; i < 49_999; i++) rateLimit(`upload:user-${i}`, 5, 600_000);
+    rateLimit('trigger', 5, 600_000);
+    expect(rateLimit('login:victim@ualg.pt', 1, 600_000).allowed).toBe(false);
+    // The oldest open window was evicted and starts again from zero.
+    for (let i = 0; i < 5; i++) {
+      expect(rateLimit('upload:user-0', 5, 600_000).allowed).toBe(true);
+    }
+  });
+
+  it('falls back to evicting blocked windows when nothing else is left', () => {
+    for (let i = 0; i < 50_000; i++) {
+      rateLimit(`acct-${i}`, 1, 600_000);
+      rateLimit(`acct-${i}`, 1, 600_000);
+    }
     rateLimit('trigger', 1, 600_000);
-    // The oldest key was evicted, the newest one keeps its counter.
-    expect(rateLimit('victim-old', 1, 600_000).allowed).toBe(true);
-    expect(rateLimit('victim-new', 1, 600_000).allowed).toBe(false);
+    expect(rateLimit('acct-0', 1, 600_000).allowed).toBe(true);
+    expect(rateLimit('acct-49999', 1, 600_000).allowed).toBe(false);
+  });
+
+  it('keeps IP floods from evicting account counters', () => {
+    rateLimit('login:victim@ualg.pt', 1, 600_000);
+    for (let i = 0; i < 50_001; i++)
+      rateLimit(`proxy:pages:10.${i}`, 5, 600_000);
+    expect(rateLimit('login:victim@ualg.pt', 1, 600_000).allowed).toBe(false);
+  });
+
+  it('sweeps both stores on the regular interval', () => {
+    rateLimit('login:x', 1, 1_000);
+    rateLimit('login:ip:1.1.1.1', 1, 1_000);
+    vi.advanceTimersByTime(61_000);
+    rateLimit('trigger', 1, 1_000);
+    expect(rateLimit('login:x', 1, 1_000).allowed).toBe(true);
+    expect(rateLimit('login:ip:1.1.1.1', 1, 1_000).allowed).toBe(true);
   });
 });
 

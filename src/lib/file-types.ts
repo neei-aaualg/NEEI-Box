@@ -180,6 +180,8 @@ export function sanitizeFileName(fileName: string): string {
 
   const extMatch = /(\.[a-z0-9]+)$/i.exec(cleaned);
   const ext = extMatch ? extMatch[1] : '';
-  const base = cleaned.slice(0, MAX_LENGTH - ext.length);
+  // Strip again after the cut so a truncated name never ends in '.exe.' or
+  // leaves a dangling separator before the real extension.
+  const base = cleaned.slice(0, MAX_LENGTH - ext.length).replace(/[_.]+$/, '');
   return `${base}${ext}`;
 }
