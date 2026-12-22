@@ -87,6 +87,7 @@ export default function LoginForm() {
     try {
       await postJson('/api/auth/verify', { email: formattedEmail, token });
       // A full page load makes the layout pick up the new session cookie.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.assign('/courses');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));

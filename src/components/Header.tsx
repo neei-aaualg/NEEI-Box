@@ -46,6 +46,7 @@ export default function Header({ user, isAdmin }: HeaderProps) {
       await fetch('/api/auth/logout', { method: 'POST' });
     } finally {
       // A full page load clears every bit of session state in the layout.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.assign('/login');
     }
   };
@@ -69,7 +70,7 @@ export default function Header({ user, isAdmin }: HeaderProps) {
               alt=""
               width={140}
               height={90}
-              priority
+              preload
               className="h-8 w-auto object-contain sm:h-9"
             />
             <span className="font-display text-base font-bold tracking-tight text-brand-950 dark:text-white">
