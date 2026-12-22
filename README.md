@@ -327,13 +327,6 @@ servidor de email estar a funcionar.
 **Sessões opacas em vez de JWT.** Terminar uma sessão é apagar uma linha. O
 custo é uma consulta à base de dados por pedido, que aqui não se nota.
 
-**Etiquetas numa tabela própria.** Ao início as etiquetas eram o texto do
-campo `description`, separado por `/`, `,` ou `;`. Passaram para as tabelas
-`tags` e `material_tags`, o que permite procurar por etiqueta com um índice,
-evitar duplicados com o `slug` e, um dia, dar-lhes cor ou descrição sem mexer
-nos materiais. A migração `20261222160000_material_tags` copiou as etiquetas
-antigas e removeu a coluna.
-
 **Ficheiros em disco.** Um volume persistente do Coolify em `/app/uploads`.
 Não depende de mais nenhum serviço. A rota de ficheiros lê o ficheiro inteiro
 para memória, o que funciona com o limite de 50 MB.
