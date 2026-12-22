@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
+import { OTP_LENGTH, OTP_REGEX } from '@/lib/validation';
 
 const features = [
   {
@@ -154,8 +155,10 @@ export default function LoginForm() {
     e.preventDefault();
     setErrorMsg('');
 
-    if (!/^\d{6,10}$/.test(token.trim())) {
-      setErrorMsg('O código não é válido. Verifica o email e tenta novamente.');
+    if (!OTP_REGEX.test(token.trim())) {
+      setErrorMsg(
+        `O código tem ${OTP_LENGTH} dígitos. Verifica o email e tenta novamente.`
+      );
       return;
     }
 
@@ -318,11 +321,16 @@ export default function LoginForm() {
                       required
                       inputMode="numeric"
                       autoComplete="one-time-code"
-                      maxLength={10}
-                      placeholder="00000000"
+                      minLength={OTP_LENGTH}
+                      maxLength={OTP_LENGTH}
+                      pattern={`\\d{${OTP_LENGTH}}`}
+                      title={`Código de ${OTP_LENGTH} dígitos`}
+                      placeholder="000000"
                       value={token}
                       onChange={(e) =>
-                        setToken(e.target.value.replace(/\D/g, '').slice(0, 10))
+                        setToken(
+                          e.target.value.replace(/\D/g, '').slice(0, OTP_LENGTH)
+                        )
                       }
                       className="h-11 w-full rounded-xl border border-zinc-300 bg-white px-4 text-center text-lg font-semibold tracking-[0.35em] text-zinc-900 outline-none transition-shadow placeholder:text-zinc-300 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 dark:border-white/10 dark:bg-night-900 dark:text-white dark:placeholder:text-zinc-600 dark:focus:border-brand-400"
                     />

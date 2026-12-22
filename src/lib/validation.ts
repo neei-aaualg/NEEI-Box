@@ -3,7 +3,8 @@ const GENERIC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export const OTP_REGEX = /^\d{6}$/;
+export const OTP_LENGTH = 6;
+export const OTP_REGEX = new RegExp(`^\\d{${OTP_LENGTH}}$`);
 
 export const LIMITS = {
   emailLength: 254,

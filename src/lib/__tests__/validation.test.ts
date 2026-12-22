@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import {
   LIMITS,
+  OTP_LENGTH,
   OTP_REGEX,
   canRequestLogin,
   cleanText,
@@ -60,6 +61,9 @@ describe('OTP_REGEX', () => {
     expect(OTP_REGEX.test('123456')).toBe(true);
     expect(OTP_REGEX.test('12345')).toBe(false);
     expect(OTP_REGEX.test('1234567')).toBe(false);
+    expect(OTP_REGEX.test('12a456')).toBe(false);
+    expect(OTP_REGEX.test(' 123456')).toBe(false);
+    expect(OTP_LENGTH).toBe(6);
   });
 });
 
