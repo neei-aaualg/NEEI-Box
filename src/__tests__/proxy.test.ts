@@ -106,6 +106,63 @@ describe('cross-site write protection', () => {
     expect(write({ 'sec-fetch-site': 'cross-site' }).status).toBe(403);
   });
 
+  it('blocks same-site writes from another subdomain', () => {
+    expect(write({ 'sec-fetch-site': 'same-site' }).status).toBe(403);
+  });
+
+  it('allows writes typed straight into the browser', () => {
+    expect(write({ 'sec-fetch-site': 'none' }).status).toBe(200);
+  });
+
+  describe('behind a reverse proxy (internal URL)', () => {
+    const internalWrite = (headers: Record<string, string>) =>
+      proxy(
+        new NextRequest('http://0.0.0.0:3000/api/auth/login', {
+          method: 'POST',
+          headers,
+        })
+      );
+
+    it('allows same-origin browser writes', () => {
+      expect(
+        internalWrite({
+          origin: BASE,
+          host: 'box.neei.online',
+          'sec-fetch-site': 'same-origin',
+        }).status
+      ).not.toBe(403);
+    });
+
+    it('matches Origin against the forwarded host without fetch metadata', () => {
+      expect(
+        internalWrite({
+          origin: BASE,
+          'x-forwarded-host': 'box.neei.online, proxy.internal',
+        }).status
+      ).not.toBe(403);
+      expect(
+        internalWrite({ origin: BASE, host: 'box.neei.online' }).status
+      ).not.toBe(403);
+    });
+
+    it('still blocks other origins', () => {
+      expect(
+        internalWrite({
+          origin: 'https://evil.example',
+          host: 'box.neei.online',
+          'x-forwarded-host': 'box.neei.online',
+        }).status
+      ).toBe(403);
+      expect(
+        internalWrite({
+          origin: BASE,
+          host: 'box.neei.online',
+          'sec-fetch-site': 'cross-site',
+        }).status
+      ).toBe(403);
+    });
+  });
+
   it('never blocks reads', () => {
     const res = proxy(
       makeRequest('/api/courses', {
