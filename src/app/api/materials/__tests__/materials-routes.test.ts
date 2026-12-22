@@ -29,7 +29,7 @@ const dbMaterial = {
   id: IDS.material,
   courseId: IDS.course,
   title: 'Resumo',
-  description: null,
+  tags: [],
   storagePath: 'u/a.pdf',
   webUrl: '/api/files/u/a.pdf',
   fileName: 'a.pdf',
@@ -138,6 +138,9 @@ describe('POST /api/materials/[id]/review', () => {
     expect(prismaMocks.material.update).toHaveBeenCalledWith({
       where: { id: IDS.material },
       data: { reviewStatus: 'approved' },
+      include: {
+        tags: { include: { tag: true }, orderBy: { position: 'asc' } },
+      },
     });
   });
 

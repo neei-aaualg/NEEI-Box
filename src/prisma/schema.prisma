@@ -35,22 +35,49 @@ model Course {
 }
 
 model Material {
-  id           String   @id @default(uuid())
-  courseId     String   @map("course_id")
-  course       Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  id           String        @id @default(uuid())
+  courseId     String        @map("course_id")
+  course       Course        @relation(fields: [courseId], references: [id], onDelete: Cascade)
   title        String
-  description  String?
-  storagePath  String?  @map("storage_path")
-  webUrl       String   @map("web_url")
-  fileName     String?  @map("file_name")
-  fileType     String?  @map("file_type")
-  fileSize     Int?     @map("file_size")
-  reviewStatus String   @default("pending") @map("review_status")
-  uploadedById String   @map("uploaded_by")
-  uploadedBy   User     @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
-  createdAt    DateTime @default(now()) @map("created_at")
+  storagePath  String?       @map("storage_path")
+  webUrl       String        @map("web_url")
+  fileName     String?       @map("file_name")
+  fileType     String?       @map("file_type")
+  fileSize     Int?          @map("file_size")
+  reviewStatus String        @default("pending") @map("review_status")
+  uploadedById String        @map("uploaded_by")
+  uploadedBy   User          @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+  createdAt    DateTime      @default(now()) @map("created_at")
+  tags         MaterialTag[]
 
   @@map("materials")
+}
+
+/// A label such as "Exame" or "Resumos". Tags are shared by every course;
+/// `slug` is the lowercase, accent-free form used to avoid duplicates like
+/// "Exame" and "exame".
+model Tag {
+  id        String        @id @default(uuid())
+  name      String
+  slug      String        @unique
+  createdAt DateTime      @default(now()) @map("created_at")
+  materials MaterialTag[]
+
+  @@map("tags")
+}
+
+/// Links a material to its tags. `position` keeps the order the uploader
+/// chose.
+model MaterialTag {
+  materialId String   @map("material_id")
+  material   Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  tagId      String   @map("tag_id")
+  tag        Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  position   Int      @default(0)
+
+  @@id([materialId, tagId])
+  @@index([tagId])
+  @@map("material_tags")
 }
 
 model OtpToken {

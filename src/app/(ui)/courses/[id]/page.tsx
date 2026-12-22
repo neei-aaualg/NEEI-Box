@@ -2,7 +2,7 @@ import { notFound, redirect } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getCurrentUser } from '@/lib/auth/session';
 import prisma from '@/lib/db';
-import { serializeMaterial } from '@/lib/serializers';
+import { materialTagsInclude, serializeMaterial } from '@/lib/serializers';
 import { MAX_FILE_SIZE_MB } from '@/lib/storage';
 import { isUuid } from '@/lib/validation';
 import MaterialsManager from './MaterialsManager';
@@ -38,6 +38,7 @@ export default async function CourseMaterialsPage({ params }: PageProps) {
           courseId: id,
           OR: [{ reviewStatus: 'approved' }, { uploadedById: user.id }],
         },
+    include: materialTagsInclude,
     orderBy: { createdAt: 'desc' },
   });
 

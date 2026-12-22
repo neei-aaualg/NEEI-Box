@@ -10,7 +10,7 @@ import {
   getFileTypeMeta,
   sanitizeFileName,
 } from '@/lib/file-types';
-import { materialHasTag, parseTags, tagKey } from '@/lib/tags';
+import { materialHasTag } from '@/lib/tags';
 import type { Course, Material, MaterialStatus } from '@/lib/types';
 
 interface Props {
@@ -115,13 +115,12 @@ export default function MaterialsManager({
   const availableTags = useMemo(() => {
     const counts = new Map<string, { label: string; count: number }>();
     for (const material of statusVisibleMaterials) {
-      for (const tag of parseTags(material.description)) {
-        const key = tagKey(tag);
-        const entry = counts.get(key);
+      for (const tag of material.tags) {
+        const entry = counts.get(tag.slug);
         if (entry) {
           entry.count += 1;
         } else {
-          counts.set(key, { label: tag, count: 1 });
+          counts.set(tag.slug, { label: tag.name, count: 1 });
         }
       }
     }
@@ -142,9 +141,8 @@ export default function MaterialsManager({
   const allCourseTags = useMemo(() => {
     const seen = new Map<string, string>();
     for (const material of materials) {
-      for (const tag of parseTags(material.description)) {
-        const key = tagKey(tag);
-        if (!seen.has(key)) seen.set(key, tag);
+      for (const tag of material.tags) {
+        if (!seen.has(tag.slug)) seen.set(tag.slug, tag.name);
       }
     }
 
@@ -201,7 +199,9 @@ export default function MaterialsManager({
     formData.append('original_name', file.name);
     formData.append('course_id', course.id);
     formData.append('title', title);
-    formData.append('description', selectedTags.join(', '));
+    for (const tag of allCourseTags) {
+      if (selectedTags.includes(tag.key)) formData.append('tags', tag.label);
+    }
 
     try {
       const response = await fetch('/api/materials/upload', {
@@ -541,10 +541,7 @@ export default function MaterialsManager({
                     {material.title}
                   </h2>
                   <div className="mt-2">
-                    <TagPills
-                      value={material.description}
-                      onSelect={handleTagSelect}
-                    />
+                    <TagPills tags={material.tags} onSelect={handleTagSelect} />
                   </div>
                 </div>
 

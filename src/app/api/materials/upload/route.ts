@@ -4,7 +4,8 @@ import prisma from '@/lib/db';
 import { requireUser } from '@/lib/auth/guards';
 import { jsonError, limitOrNull, logServerError } from '@/lib/api';
 import { clientFacingError } from '@/lib/http';
-import { serializeMaterial } from '@/lib/serializers';
+import { materialTagsInclude, serializeMaterial } from '@/lib/serializers';
+import { parseTagNames } from '@/lib/tags';
 import {
   getFileExtension,
   getFileType,
@@ -59,19 +60,15 @@ export async function POST(request: Request) {
     const file = formData.get('file');
     const courseId = formData.get('course_id');
     const title = cleanText(formData.get('title'), LIMITS.materialTitle);
-    const description = cleanText(
-      formData.get('description'),
-      LIMITS.materialDescription,
-      { required: false }
-    );
+    const tags = parseTagNames(formData.getAll('tags'));
 
     if (!(file instanceof File) || !isUuid(courseId) || !title) {
       return jsonError('Falta preencher campos obrigatórios.', 400);
     }
 
-    if (description === null) {
+    if (tags === null) {
       return jsonError(
-        `A descrição pode ter no máximo ${LIMITS.materialDescription} caracteres.`,
+        `Escolhe até ${LIMITS.tagsPerMaterial} etiquetas, cada uma com até ${LIMITS.tagName} caracteres.`,
         400
       );
     }
@@ -130,7 +127,17 @@ export async function POST(request: Request) {
       data: {
         courseId,
         title,
-        description,
+        tags: {
+          create: tags.map((tag, position) => ({
+            position,
+            tag: {
+              connectOrCreate: {
+                where: { slug: tag.slug },
+                create: { name: tag.name, slug: tag.slug },
+              },
+            },
+          })),
+        },
         storagePath: stored.storagePath,
         webUrl: stored.webUrl,
         fileName: originalName,
@@ -139,6 +146,7 @@ export async function POST(request: Request) {
         uploadedById: user.id,
         reviewStatus: isAdmin ? 'approved' : 'pending',
       },
+      include: materialTagsInclude,
     });
 
     return NextResponse.json({

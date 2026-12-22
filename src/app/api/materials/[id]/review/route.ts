@@ -8,7 +8,7 @@ import {
   readJsonObject,
 } from '@/lib/api';
 import { clientFacingError } from '@/lib/http';
-import { serializeMaterial } from '@/lib/serializers';
+import { materialTagsInclude, serializeMaterial } from '@/lib/serializers';
 import { deleteFile } from '@/lib/storage';
 import { isUuid } from '@/lib/validation';
 
@@ -59,6 +59,7 @@ export async function POST(
     const updated = await prisma.material.update({
       where: { id },
       data: { reviewStatus: 'approved' },
+      include: materialTagsInclude,
     });
 
     return NextResponse.json({

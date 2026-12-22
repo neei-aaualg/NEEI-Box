@@ -1,12 +1,11 @@
-import { parseTags, tagKey } from '@/lib/tags';
+import type { Tag } from '@/lib/tags';
 
 interface TagPillsProps {
-  value: string | null | undefined;
-  onSelect?: (tag: string) => void;
+  tags: Tag[];
+  onSelect?: (slug: string) => void;
 }
 
-export default function TagPills({ value, onSelect }: TagPillsProps) {
-  const tags = parseTags(value);
+export default function TagPills({ tags, onSelect }: TagPillsProps) {
   if (tags.length === 0) return null;
 
   const baseClass =
@@ -14,9 +13,7 @@ export default function TagPills({ value, onSelect }: TagPillsProps) {
 
   return (
     <div className="flex flex-wrap gap-1.5">
-      {tags.map((tag) => {
-        const key = tagKey(tag);
-
+      {tags.map(({ name: tag, slug: key }) => {
         const content = (
           <>
             <svg

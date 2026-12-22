@@ -29,7 +29,19 @@ describe('serializeMaterial', () => {
         id: 'm',
         courseId: 'c',
         title: 'Resumo',
-        description: 'Teste',
+        tags: [
+          {
+            tag: { id: 't1', name: 'Exame', slug: 'exame', createdAt },
+          },
+          {
+            tag: {
+              id: 't2',
+              name: 'Época normal',
+              slug: 'epoca normal',
+              createdAt,
+            },
+          },
+        ],
         storagePath: 'u/f.pdf',
         webUrl: '/api/files/u/f.pdf',
         fileName: 'f.pdf',
@@ -43,7 +55,10 @@ describe('serializeMaterial', () => {
       id: 'm',
       course_id: 'c',
       title: 'Resumo',
-      description: 'Teste',
+      tags: [
+        { name: 'Exame', slug: 'exame' },
+        { name: 'Época normal', slug: 'epoca normal' },
+      ],
       storage_path: 'u/f.pdf',
       web_url: '/api/files/u/f.pdf',
       file_name: 'f.pdf',
