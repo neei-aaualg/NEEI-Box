@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getCurrentUser } from '@/lib/auth/session';
 import prisma from '@/lib/db';
+import { materialTagsInclude, serializeMaterial } from '@/lib/serializers';
 import AdminManager from './AdminManager';
 import type { AdminUser, MaterialWithCourse } from '@/lib/types';
 
@@ -23,12 +24,12 @@ export default async function AdminPage() {
   const [pendingMaterials, approvedMaterials, dbUsers] = await Promise.all([
     prisma.material.findMany({
       where: { reviewStatus: 'pending' },
-      include: { course: { select: { name: true } } },
+      include: { course: { select: { name: true } }, ...materialTagsInclude },
       orderBy: { createdAt: 'desc' },
     }),
     prisma.material.findMany({
       where: { reviewStatus: 'approved' },
-      include: { course: { select: { name: true } } },
+      include: { course: { select: { name: true } }, ...materialTagsInclude },
       orderBy: { createdAt: 'desc' },
     }),
     prisma.user.findMany({
@@ -38,16 +39,7 @@ export default async function AdminPage() {
 
   const toMaterials = (data: typeof pendingMaterials): MaterialWithCourse[] =>
     data.map((m) => ({
-      id: m.id,
-      course_id: m.courseId,
-      title: m.title,
-      description: m.description,
-      storage_path: m.storagePath,
-      web_url: m.webUrl,
-      file_name: m.fileName,
-      review_status: m.reviewStatus as MaterialWithCourse['review_status'],
-      uploaded_by: m.uploadedById,
-      created_at: m.createdAt.toISOString(),
+      ...serializeMaterial(m),
       courses: { id: m.courseId, name: m.course.name },
     }));
 

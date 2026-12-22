@@ -10,7 +10,8 @@ export const LIMITS = {
   emailLength: 254,
   courseName: 120,
   materialTitle: 160,
-  materialDescription: 500,
+  tagName: 40,
+  tagsPerMaterial: 10,
   fileName: 200,
   maxYear: 6,
 } as const;

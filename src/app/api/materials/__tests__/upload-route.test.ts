@@ -4,6 +4,7 @@ const sessionMocks = vi.hoisted(() => ({ getCurrentUser: vi.fn() }));
 const prismaMocks = vi.hoisted(() => ({
   course: { findUnique: vi.fn() },
   material: { create: vi.fn() },
+  tag: { findMany: vi.fn() },
 }));
 const storageMocks = vi.hoisted(() => ({
   saveFileStream: vi.fn(),
@@ -26,14 +27,14 @@ import { IDS, adminUser, studentUser } from '@/test/fixtures';
 const baseFields = { course_id: IDS.course, title: '  Resumo  ' };
 
 function upload(
-  fields: Record<string, string | undefined> = baseFields,
+  fields: Record<string, string | string[] | undefined> = baseFields,
   file: File | string | null = pdf(),
   headers: Record<string, string> = {}
 ) {
   const form = new FormData();
   if (file !== null) form.append('file', file);
   for (const [key, value] of Object.entries(fields)) {
-    if (value !== undefined) form.append(key, value);
+    for (const item of [value ?? []].flat()) form.append(key, item);
   }
   return POST(
     new Request('http://localhost/api/materials/upload', {
@@ -54,7 +55,7 @@ const created = {
   id: IDS.material,
   courseId: IDS.course,
   title: 'Resumo',
-  description: '',
+  tags: [],
   storagePath: `${IDS.student}/x-apontamentos.pdf`,
   webUrl: `/api/files/${IDS.student}/x-apontamentos.pdf`,
   fileName: 'apontamentos.pdf',
@@ -77,7 +78,12 @@ beforeEach(() => {
     webUrl: `/api/files/${path}`,
   }));
   prismaMocks.material.create.mockResolvedValue(created);
+  prismaMocks.tag.findMany.mockResolvedValue([]);
 });
+
+function existingTags(...slugs: string[]) {
+  prismaMocks.tag.findMany.mockResolvedValue(slugs.map((slug) => ({ slug })));
+}
 
 describe('POST /api/materials/upload', () => {
   it('requires a session', async () => {
@@ -114,10 +120,10 @@ describe('POST /api/materials/upload', () => {
     expect((await upload(fields, file)).status).toBe(400);
   });
 
-  it('rejects descriptions over the limit', async () => {
-    const res = await upload({ ...baseFields, description: 'x'.repeat(501) });
+  it('rejects tag names over the limit', async () => {
+    const res = await upload({ ...baseFields, tags: ['x'.repeat(41)] });
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toContain('500');
+    expect((await res.json()).error).toContain('40 caracteres');
   });
 
   it.each([
@@ -165,7 +171,11 @@ describe('POST /api/materials/upload', () => {
   });
 
   it('stores student uploads as pending under the user folder', async () => {
-    const res = await upload({ ...baseFields, description: ' Teórica ' });
+    existingTags('teorica', 'exame');
+    const res = await upload({
+      ...baseFields,
+      tags: [' Teórica ', 'Exame', 'exame', ''],
+    });
     expect(res.status).toBe(200);
     const path = storageMocks.saveFileStream.mock.calls[0][0] as string;
     expect(path).toMatch(
@@ -173,13 +183,97 @@ describe('POST /api/materials/upload', () => {
     );
     expect(prismaMocks.material.create.mock.calls[0][0].data).toMatchObject({
       title: 'Resumo',
-      description: 'Teórica',
       reviewStatus: 'pending',
       fileName: 'apontamentos.pdf',
       fileType: 'pdf',
       fileSize: 16,
     });
+    expect(prismaMocks.material.create.mock.calls[0][0].data.tags).toEqual({
+      create: [
+        { position: 0, tag: { connect: { slug: 'teorica' } } },
+        { position: 1, tag: { connect: { slug: 'exame' } } },
+      ],
+    });
+    expect(prismaMocks.tag.findMany).toHaveBeenCalledWith({
+      where: { slug: { in: ['teorica', 'exame'] } },
+      select: { slug: true },
+    });
     expect((await res.json()).message).toContain('aprovar');
+  });
+
+  it('rejects more tags than allowed', async () => {
+    const tags = Array.from({ length: 11 }, (_, i) => `Etiqueta ${i}`);
+    expect((await upload({ ...baseFields, tags })).status).toBe(400);
+  });
+
+  it('does not let students create new tags', async () => {
+    existingTags('exame');
+    const res = await upload({ ...baseFields, tags: ['Exame', 'Inventada'] });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('já existem');
+    expect(storageMocks.saveFileStream).not.toHaveBeenCalled();
+  });
+
+  it('lets admins create new tags', async () => {
+    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+    existingTags('exame');
+    await upload({ ...baseFields, tags: ['Exame', 'Época de recurso'] });
+    expect(prismaMocks.material.create.mock.calls[0][0].data.tags).toEqual({
+      create: [
+        {
+          position: 0,
+          tag: {
+            connectOrCreate: {
+              where: { slug: 'exame' },
+              create: { name: 'Exame', slug: 'exame' },
+            },
+          },
+        },
+        {
+          position: 1,
+          tag: {
+            connectOrCreate: {
+              where: { slug: 'epoca de recurso' },
+              create: { name: 'Época de recurso', slug: 'epoca de recurso' },
+            },
+          },
+        },
+      ],
+    });
+  });
+
+  it('refuses new tag names with symbols, even from admins', async () => {
+    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+    const res = await upload({ ...baseFields, tags: ['<script>'] });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('letras, números');
+  });
+
+  it('refuses tag names with hidden characters', async () => {
+    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+    const res = await upload({ ...baseFields, tags: ['Exa\u200Bme'] });
+    expect(res.status).toBe(400);
+  });
+
+  it('skips the tag lookup when there are no tags', async () => {
+    await upload();
+    expect(prismaMocks.tag.findMany).not.toHaveBeenCalled();
+  });
+
+  it('returns the material with its tags', async () => {
+    existingTags('exame');
+    prismaMocks.material.create.mockResolvedValue({
+      ...created,
+      tags: [
+        {
+          tag: { id: 't', name: 'Exame', slug: 'exame', createdAt: new Date() },
+        },
+      ],
+    });
+    const body = await (
+      await upload({ ...baseFields, tags: ['Exame'] })
+    ).json();
+    expect(body.material.tags).toEqual([{ name: 'Exame', slug: 'exame' }]);
   });
 
   it('publishes admin uploads straight away', async () => {

@@ -4,7 +4,8 @@ import prisma from '@/lib/db';
 import { requireUser } from '@/lib/auth/guards';
 import { jsonError, limitOrNull, logServerError } from '@/lib/api';
 import { clientFacingError } from '@/lib/http';
-import { serializeMaterial } from '@/lib/serializers';
+import { materialTagsInclude, serializeMaterial } from '@/lib/serializers';
+import { isValidNewTagName, parseTagNames } from '@/lib/tags';
 import {
   getFileExtension,
   getFileType,
@@ -59,19 +60,15 @@ export async function POST(request: Request) {
     const file = formData.get('file');
     const courseId = formData.get('course_id');
     const title = cleanText(formData.get('title'), LIMITS.materialTitle);
-    const description = cleanText(
-      formData.get('description'),
-      LIMITS.materialDescription,
-      { required: false }
-    );
+    const tags = parseTagNames(formData.getAll('tags'));
 
     if (!(file instanceof File) || !isUuid(courseId) || !title) {
       return jsonError('Falta preencher campos obrigatórios.', 400);
     }
 
-    if (description === null) {
+    if (tags === null) {
       return jsonError(
-        `A descrição pode ter no máximo ${LIMITS.materialDescription} caracteres.`,
+        `Escolhe até ${LIMITS.tagsPerMaterial} etiquetas, cada uma com até ${LIMITS.tagName} caracteres.`,
         400
       );
     }
@@ -115,7 +112,32 @@ export async function POST(request: Request) {
       return jsonError('Unidade curricular não encontrada.', 404);
     }
 
+    // Students can only pick tags that already exist, as the upload form
+    // offers. Only admins create new ones, so a pending or rejected upload
+    // can never define a tag name that everyone else sees.
     const isAdmin = user.role === 'ADMIN';
+    if (tags.length > 0) {
+      const existing = await prisma.tag.findMany({
+        where: { slug: { in: tags.map((tag) => tag.slug) } },
+        select: { slug: true },
+      });
+      const known = new Set(existing.map((tag) => tag.slug));
+      const newTags = tags.filter((tag) => !known.has(tag.slug));
+
+      if (newTags.length > 0 && !isAdmin) {
+        return jsonError(
+          'Escolhe só etiquetas que já existem nesta lista.',
+          400
+        );
+      }
+      if (newTags.some((tag) => !isValidNewTagName(tag.name))) {
+        return jsonError(
+          "As etiquetas novas só podem ter letras, números, espaços e - . ' ( ) + # &.",
+          400
+        );
+      }
+    }
+
     const relativePath = `${user.id}/${crypto.randomUUID()}-${safeName}`;
 
     let stored: { storagePath: string; webUrl: string };
@@ -130,7 +152,19 @@ export async function POST(request: Request) {
       data: {
         courseId,
         title,
-        description,
+        tags: {
+          create: tags.map((tag, position) => ({
+            position,
+            tag: isAdmin
+              ? {
+                  connectOrCreate: {
+                    where: { slug: tag.slug },
+                    create: { name: tag.name, slug: tag.slug },
+                  },
+                }
+              : { connect: { slug: tag.slug } },
+          })),
+        },
         storagePath: stored.storagePath,
         webUrl: stored.webUrl,
         fileName: originalName,
@@ -139,6 +173,7 @@ export async function POST(request: Request) {
         uploadedById: user.id,
         reviewStatus: isAdmin ? 'approved' : 'pending',
       },
+      include: materialTagsInclude,
     });
 
     return NextResponse.json({

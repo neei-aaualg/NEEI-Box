@@ -39,15 +39,20 @@
 
         <!-- Material / materials -->
         <mxCell id="material" parent="1" style="swimlane;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;rounded=1;fontSize=14;fontStyle=1;strokeWidth=2;shadow=0;dashed=0;align=center;arcSize=6;whiteSpace=wrap;html=1;fillColor=#FDF2F8;strokeColor=#DB2777;fontColor=#831843;" value="Material &lt;i style=&quot;font-weight: normal;&quot;&gt;(materials)&lt;/i&gt;" vertex="1">
-          <mxGeometry height="270" width="320" x="540" y="360" as="geometry" />
+          <mxGeometry height="250" width="320" x="540" y="360" as="geometry" />
         </mxCell>
-        <mxCell id="material-fields" parent="material" style="align=left;strokeColor=none;fillColor=none;spacingLeft=6;spacingRight=6;fontSize=12;fontFamily=monospace;verticalAlign=top;resizable=0;rotatable=0;part=1;html=1;whiteSpace=wrap;" value="&lt;div&gt;&lt;b&gt;&lt;u&gt;uuid&lt;/u&gt;&lt;/b&gt;  (PK)&lt;/div&gt;&lt;div&gt;&lt;b&gt;course_id&lt;/b&gt;  (FK &#8594; courses, cascade)&lt;/div&gt;&lt;div&gt;&lt;b&gt;title&lt;/b&gt;&lt;/div&gt;&lt;div&gt;description  (etiquetas: &lt;span style=&quot;color:#94a3b8;&quot;&gt;ex.&quot;Frequ&#234;ncia / Exame&quot;&lt;/span&gt;)&lt;/div&gt;&lt;div&gt;storage_path  (disco local)&lt;/div&gt;&lt;div&gt;web_url  (&lt;span style=&quot;color:#94a3b8;&quot;&gt;/api/files/...&lt;/span&gt;)&lt;/div&gt;&lt;div&gt;file_name&lt;/div&gt;&lt;div&gt;file_type  (pdf | doc | ppt | ...)&lt;/div&gt;&lt;div&gt;file_size  (Bytes)&lt;/div&gt;&lt;div&gt;review_status  (pending | approved | rejected)&lt;/div&gt;&lt;div&gt;&lt;b&gt;uploaded_by&lt;/b&gt;  (FK &#8594; profiles, cascade)&lt;/div&gt;&lt;div&gt;created_at&lt;/div&gt;" vertex="1">
-          <mxGeometry height="230" width="320" y="40" as="geometry" />
+        <mxCell id="material-fields" parent="material" style="align=left;strokeColor=none;fillColor=none;spacingLeft=6;spacingRight=6;fontSize=12;fontFamily=monospace;verticalAlign=top;resizable=0;rotatable=0;part=1;html=1;whiteSpace=wrap;" value="&lt;div&gt;&lt;b&gt;&lt;u&gt;uuid&lt;/u&gt;&lt;/b&gt;  (PK)&lt;/div&gt;&lt;div&gt;&lt;b&gt;course_id&lt;/b&gt;  (FK &#8594; courses, cascade)&lt;/div&gt;&lt;div&gt;&lt;b&gt;title&lt;/b&gt;&lt;/div&gt;&lt;div&gt;storage_path  (disco local)&lt;/div&gt;&lt;div&gt;web_url  (&lt;span style=&quot;color:#94a3b8;&quot;&gt;/api/files/...&lt;/span&gt;)&lt;/div&gt;&lt;div&gt;file_name&lt;/div&gt;&lt;div&gt;file_type  (pdf | doc | ppt | ...)&lt;/div&gt;&lt;div&gt;file_size  (Bytes)&lt;/div&gt;&lt;div&gt;review_status  (pending | approved | rejected)&lt;/div&gt;&lt;div&gt;&lt;b&gt;uploaded_by&lt;/b&gt;  (FK &#8594; profiles, cascade)&lt;/div&gt;&lt;div&gt;created_at&lt;/div&gt;" vertex="1">
+          <mxGeometry height="210" width="320" y="40" as="geometry" />
         </mxCell>
 
         <!-- Relationship User -< Material (uploads) -->
-        <mxCell id="rel-upload" value="submete (1 — muitos)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0;entryY=0.4;entryDx=0;entryDy=0;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;fontSize=11;fontColor=#475569;fontStyle=1;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="user" target="material">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="rel-upload" value="submete (1 — muitos)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=0.75;exitY=1;exitDx=0;exitDy=0;entryX=0.25;entryY=0;entryDx=0;entryDy=0;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;fontSize=11;fontColor=#475569;fontStyle=1;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="user" target="material">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="240" y="300" />
+              <mxPoint x="620" y="300" />
+            </Array>
+          </mxGeometry>
         </mxCell>
 
         <!-- Relationship Course -< Material (contains) -->
@@ -61,7 +66,38 @@
         </mxCell>
 
         <!-- OtpToken relates to User by email (no FK) -->
-        <mxCell id="rel-otp" value="por email (sem FK)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;dashed=1;exitX=1;exitY=0.75;exitDx=0;exitDy=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;endArrow=ERoneToMany;endFill=0;fontSize=11;fontColor=#94A3B8;fontStyle=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="user" target="otp">
+        <mxCell id="rel-otp" value="por email (sem FK)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;dashed=1;exitX=0.75;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;endArrow=ERoneToMany;endFill=0;fontSize=11;fontColor=#94A3B8;fontStyle=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="user" target="otp">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="240" y="30" />
+              <mxPoint x="955" y="30" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- MaterialTag / material_tags -->
+        <mxCell id="material-tag" parent="1" style="swimlane;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;rounded=1;fontSize=14;fontStyle=1;strokeWidth=2;shadow=0;dashed=0;align=center;arcSize=6;whiteSpace=wrap;html=1;fillColor=#F5F3FF;strokeColor=#7C3AED;fontColor=#4C1D95;" value="MaterialTag &lt;i style=&quot;font-weight: normal;&quot;&gt;(material_tags)&lt;/i&gt;" vertex="1">
+          <mxGeometry height="110" width="340" x="980" y="380" as="geometry" />
+        </mxCell>
+        <mxCell id="material-tag-fields" parent="material-tag" style="align=left;strokeColor=none;fillColor=none;spacingLeft=6;spacingRight=6;fontSize=12;fontFamily=monospace;verticalAlign=top;resizable=0;rotatable=0;part=1;html=1;whiteSpace=wrap;" value="&lt;div&gt;&lt;b&gt;&lt;u&gt;material_id&lt;/u&gt;&lt;/b&gt;  (PK, FK &#8594; materials, cascade)&lt;/div&gt;&lt;div&gt;&lt;b&gt;&lt;u&gt;tag_id&lt;/u&gt;&lt;/b&gt;  (PK, FK &#8594; tags, cascade, IDX)&lt;/div&gt;&lt;div&gt;position  (ordem no material)&lt;/div&gt;" vertex="1">
+          <mxGeometry height="70" width="340" y="40" as="geometry" />
+        </mxCell>
+
+        <!-- Tag / tags -->
+        <mxCell id="tag" parent="1" style="swimlane;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;rounded=1;fontSize=14;fontStyle=1;strokeWidth=2;shadow=0;dashed=0;align=center;arcSize=6;whiteSpace=wrap;html=1;fillColor=#FEFCE8;strokeColor=#CA8A04;fontColor=#713F12;" value="Tag &lt;i style=&quot;font-weight: normal;&quot;&gt;(tags)&lt;/i&gt;" vertex="1">
+          <mxGeometry height="130" width="340" x="980" y="620" as="geometry" />
+        </mxCell>
+        <mxCell id="tag-fields" parent="tag" style="align=left;strokeColor=none;fillColor=none;spacingLeft=6;spacingRight=6;fontSize=12;fontFamily=monospace;verticalAlign=top;resizable=0;rotatable=0;part=1;html=1;whiteSpace=wrap;" value="&lt;div&gt;&lt;b&gt;&lt;u&gt;uuid&lt;/u&gt;&lt;/b&gt;  (PK)&lt;/div&gt;&lt;div&gt;&lt;b&gt;name&lt;/b&gt;  (ex. &lt;span style=&quot;color:#94a3b8;&quot;&gt;Frequ&#234;ncias&lt;/span&gt;)&lt;/div&gt;&lt;div&gt;&lt;b&gt;slug&lt;/b&gt;  (UNIQUE, ex. &lt;span style=&quot;color:#94a3b8;&quot;&gt;frequencias&lt;/span&gt;)&lt;/div&gt;&lt;div&gt;created_at&lt;/div&gt;" vertex="1">
+          <mxGeometry height="90" width="340" y="40" as="geometry" />
+        </mxCell>
+
+        <!-- Relationship Material -< MaterialTag -->
+        <mxCell id="rel-material-tags" value="tem (1 &#8212; muitos)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;fontSize=11;fontColor=#475569;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="material" target="material-tag">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Relationship Tag -< MaterialTag -->
+        <mxCell id="rel-tag-materials" value="usada em (1 &#8212; muitos)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;fontSize=11;fontColor=#475569;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="tag" target="material-tag">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
 

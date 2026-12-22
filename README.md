@@ -254,12 +254,27 @@ em `src/prisma/migrations/`.
 | --- | --- |
 | `profiles` | Utilizadores: email e papel (`STUDENT` ou `ADMIN`) |
 | `courses` | Unidades curriculares: nome, ano e semestre |
-| `materials` | Materiais: título, etiquetas, ficheiro, estado da revisão e autor |
+| `materials` | Materiais: título, ficheiro, estado da revisão e autor |
+| `tags` | Etiquetas, como "Exame" ou "Frequências", partilhadas por todas as cadeiras |
+| `material_tags` | Liga cada material às suas etiquetas, pela ordem escolhida no envio |
 | `sessions` | Sessões ativas, só com o hash do token |
 | `otp_tokens` | Códigos de login pendentes, só com o hash |
 
 Apagar um utilizador apaga as suas sessões e materiais. Apagar uma unidade
-curricular apaga os seus materiais.
+curricular apaga os seus materiais. Apagar um material apaga as suas ligações
+em `material_tags`, mas as etiquetas ficam sempre em `tags`: nenhuma etiqueta é
+apagada automaticamente.
+
+Cada etiqueta tem um `name`, que é o que aparece no site, e um `slug` único:
+o nome em minúsculas, sem acentos e com os espaços normalizados. É o `slug`
+que impede duplicados como "Exame" e "exame ". Cada material pode ter até 10
+etiquetas, com até 40 caracteres cada.
+
+Os estudantes só podem usar etiquetas que já existem. Criar etiquetas novas fica
+para os administradores, para que um envio pendente ou rejeitado nunca defina o
+nome de uma etiqueta que os outros veem. Os nomes são normalizados para NFC e
+não podem ter caracteres invisíveis nem acentos soltos. As etiquetas novas só
+podem ter letras, números, espaços e `- . ' ( ) + # &`.
 
 ## CI e deploy
 
@@ -312,9 +327,12 @@ servidor de email estar a funcionar.
 **Sessões opacas em vez de JWT.** Terminar uma sessão é apagar uma linha. O
 custo é uma consulta à base de dados por pedido, que aqui não se nota.
 
-**Etiquetas no campo `description`.** As etiquetas são o texto da descrição
-separado por `/`, `,` ou `;`. Não foi preciso mudar o schema. Se um dia as
-etiquetas precisarem de cor ou autor, passa-se para uma tabela própria.
+**Etiquetas numa tabela própria.** Ao início as etiquetas eram o texto do
+campo `description`, separado por `/`, `,` ou `;`. Passaram para as tabelas
+`tags` e `material_tags`, o que permite procurar por etiqueta com um índice,
+evitar duplicados com o `slug` e, um dia, dar-lhes cor ou descrição sem mexer
+nos materiais. A migração `20261222160000_material_tags` copiou as etiquetas
+antigas e removeu a coluna.
 
 **Ficheiros em disco.** Um volume persistente do Coolify em `/app/uploads`.
 Não depende de mais nenhum serviço. A rota de ficheiros lê o ficheiro inteiro

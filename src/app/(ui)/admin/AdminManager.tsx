@@ -906,7 +906,7 @@ export default function AdminManager({
                     </h2>
 
                     <div className="mt-2">
-                      <TagPills value={material.description} />
+                      <TagPills tags={material.tags} />
                     </div>
 
                     <div className="mt-auto flex flex-wrap items-center gap-2 pt-4">

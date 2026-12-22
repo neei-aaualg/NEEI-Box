@@ -1,10 +1,12 @@
+import type { Tag } from '@/lib/tags';
+
 export type MaterialStatus = 'pending' | 'approved' | 'rejected';
 
 export type Material = {
   id: string;
   course_id: string;
   title: string;
-  description: string | null;
+  tags: Tag[];
   web_url: string;
   storage_path: string | null;
   file_name: string | null;
