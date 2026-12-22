@@ -102,6 +102,17 @@ describe('sendOtpEmail', () => {
         'Domain not verified in Resend'
       );
     });
+
+    it('uses a generic error when Resend returns no JSON body', async () => {
+      process.env.RESEND_API_KEY = 're_123456789';
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+        new Response('Bad gateway', { status: 502 })
+      );
+
+      await expect(sendOtpEmail('a12345@ualg.pt', '123456')).rejects.toThrow(
+        'Falha ao enviar email através do Resend.'
+      );
+    });
   });
 
   describe('SMTP fallback (siteneei aligned)', () => {

@@ -11,26 +11,21 @@ export default defineConfig({
     environment: 'node',
     globals: false,
     include: ['**/*.test.{ts,tsx}'],
-    exclude: [
-      'node_modules/**',
-      '.next/**',
-      'out/**',
-      'build/**',
-      'next-env.d.ts',
-    ],
+    exclude: ['node_modules/**', '.next/**', 'out/**', 'build/**'],
+    restoreMocks: true,
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'html'],
-      exclude: [
-        'node_modules/**',
-        '.next/**',
-        'out/**',
-        'build/**',
-        'next-env.d.ts',
-        '**/*.test.{ts,tsx}',
-        '**/components/**',
-        '**/app/**',
-      ],
+      reporter: ['text', 'html', 'lcov', 'json-summary'],
+      // Everything that runs on the server: business logic, API routes and
+      // the proxy. React components are checked by lint, types and the build.
+      include: ['lib/**/*.ts', 'app/api/**/*.ts', 'proxy.ts'],
+      exclude: ['**/__tests__/**', '**/*.test.ts', 'lib/types.ts'],
+      thresholds: {
+        statements: 100,
+        branches: 100,
+        functions: 100,
+        lines: 100,
+      },
     },
   },
 });

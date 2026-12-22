@@ -6,6 +6,7 @@ const prismaMocks = vi.hoisted(() => ({
     create: vi.fn(),
     findUnique: vi.fn(),
     deleteMany: vi.fn(),
+    delete: vi.fn(),
   },
 }));
 
@@ -164,9 +165,25 @@ describe('getCurrentUser', () => {
     await expect(getCurrentUser()).resolves.toBeNull();
   });
 
-  it('returns null when the session is expired', async () => {
+  it('returns null and removes the row when the session is expired', async () => {
     cookieMocks.map.set(SESSION_COOKIE_NAME, { value: 'tok' });
+    prismaMocks.session.delete.mockResolvedValue({});
     prismaMocks.session.findUnique.mockResolvedValue({
+      id: 's1',
+      user: validUser,
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    await expect(getCurrentUser()).resolves.toBeNull();
+    expect(prismaMocks.session.delete).toHaveBeenCalledWith({
+      where: { id: 's1' },
+    });
+  });
+
+  it('returns null even if removing an expired session fails', async () => {
+    cookieMocks.map.set(SESSION_COOKIE_NAME, { value: 'tok' });
+    prismaMocks.session.delete.mockRejectedValue(new Error('db'));
+    prismaMocks.session.findUnique.mockResolvedValue({
+      id: 's1',
       user: validUser,
       expiresAt: new Date(Date.now() - 1000),
     });

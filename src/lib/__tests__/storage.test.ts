@@ -204,6 +204,21 @@ describe('getTotalStorageUsedBytes', () => {
 
     await expect(getTotalStorageUsedBytes()).resolves.toBe(350);
   });
+
+  it('skips entries that are neither files nor folders', async () => {
+    mockExistsSync.mockReturnValue(true);
+    mocks.readdir.mockResolvedValueOnce([
+      { name: 'link', isDirectory: () => false, isFile: () => false },
+    ]);
+    await expect(getTotalStorageUsedBytes()).resolves.toBe(0);
+    expect(mocks.stat).not.toHaveBeenCalled();
+  });
+
+  it('ignores folders that disappear while scanning', async () => {
+    mockExistsSync.mockReturnValue(true);
+    mocks.readdir.mockRejectedValueOnce(new Error('ENOENT'));
+    await expect(getTotalStorageUsedBytes()).resolves.toBe(0);
+  });
 });
 
 describe('checkStorageCapacity', () => {
@@ -294,6 +309,14 @@ describe('saveFileStream', () => {
       saveFileStream('user-1/a.pdf', webStreamOf('data'))
     ).rejects.toThrow('Falha ao guardar o ficheiro.');
     expect(mocks.rm).toHaveBeenCalled();
+  });
+
+  it('still reports the failure when temp cleanup also fails', async () => {
+    mocks.rename.mockRejectedValue(new Error('disk full'));
+    mocks.rm.mockRejectedValueOnce(new Error('gone'));
+    await expect(
+      saveFileStream('user-1/a.pdf', webStreamOf('data'))
+    ).rejects.toThrow('Falha ao guardar o ficheiro.');
   });
 });
 
