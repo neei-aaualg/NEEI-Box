@@ -75,20 +75,37 @@ export function getRateLimit(pathname: string, method = 'GET'): RateRule {
 // Rejects state-changing API calls sent from another site. The session cookie
 // is SameSite=Lax, which already blocks most cross-site writes; this closes
 // the remaining gaps (older browsers, same-site subdomains).
+//
+// Behind Traefik the server sees an internal URL (http://0.0.0.0:3000), so
+// request.nextUrl cannot be compared with the browser's Origin. Fetch metadata
+// is set by the browser and cannot be forged by a page, so it is checked first.
+// Without it, Origin is compared with the public host the proxy forwarded.
 function isCrossSiteWrite(request: NextRequest): boolean {
   if (SAFE_METHODS.has(request.method)) return false;
 
+  const fetchSite = request.headers.get('sec-fetch-site');
+  if (fetchSite) return fetchSite !== 'same-origin' && fetchSite !== 'none';
+
   const origin = request.headers.get('origin');
-  if (origin) {
-    try {
-      return new URL(origin).host !== request.nextUrl.host;
-    } catch {
-      return true;
-    }
+  if (!origin) return false;
+
+  let originHost: string;
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    return true;
   }
 
-  const fetchSite = request.headers.get('sec-fetch-site');
-  return fetchSite === 'cross-site';
+  const forwardedHost = request.headers
+    .get('x-forwarded-host')
+    ?.split(',')[0]
+    ?.trim();
+  const allowedHosts = [
+    forwardedHost,
+    request.headers.get('host'),
+    request.nextUrl.host,
+  ];
+  return !allowedHosts.includes(originHost);
 }
 
 function jsonResponse(
