@@ -8,23 +8,28 @@ type WindowEntry = {
   resetAt: number;
 };
 
-// In-memory fixed-window counters keyed by identifier (IP, email, ...).
+// In-memory fixed-window counters keyed by identifier (IP, email, user id).
 //
-// The app is deployed as a single Next.js standalone container, where the
-// middleware and handlers run in one process, so a process-local store is
-// sufficient. If the app is ever scaled to multiple instances/workers, back
-// this with a shared store (e.g. Redis/Upstash) instead.
+// The app runs as a single Next.js standalone container, so a process-local
+// store is enough. If it ever runs on more than one instance, move this to a
+// shared store such as Redis.
 const buckets = new Map<string, WindowEntry>();
 
+// Hard cap on tracked keys so a flood of spoofed identifiers cannot grow the
+// map without bound between sweeps.
+const MAX_BUCKETS = 50_000;
 const SWEEP_INTERVAL_MS = 60_000;
 let lastSweep = Date.now();
 
 function sweepExpired(now: number) {
-  if (now - lastSweep < SWEEP_INTERVAL_MS) return;
+  if (now - lastSweep < SWEEP_INTERVAL_MS && buckets.size < MAX_BUCKETS) {
+    return;
+  }
   lastSweep = now;
   for (const [key, entry] of buckets) {
     if (entry.resetAt <= now) buckets.delete(key);
   }
+  if (buckets.size >= MAX_BUCKETS) buckets.clear();
 }
 
 export function rateLimit(
@@ -32,7 +37,7 @@ export function rateLimit(
   limit: number,
   windowMs: number
 ): RateLimitResult {
-  if (limit <= 0) return { allowed: false };
+  if (limit <= 0) return { allowed: false, retryAfterMs: windowMs };
   const now = Date.now();
   sweepExpired(now);
 
@@ -50,13 +55,26 @@ export function rateLimit(
   return { allowed: true };
 }
 
+export function resetRateLimits() {
+  buckets.clear();
+}
+
+// Resolves the client address behind the reverse proxy (Traefik on Coolify).
+// X-Real-IP is set by the proxy itself, so it is preferred. For
+// X-Forwarded-For the rightmost entry is the one the proxy appended; the
+// leftmost entries come from the client and can be forged to dodge limits.
 export function clientIpFromHeaders(headers: Headers): string {
+  const realIp = headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
+
   const forwarded = headers.get('x-forwarded-for');
   if (forwarded) {
-    const first = forwarded.split(',')[0].trim();
-    if (first) return first;
+    const hops = forwarded
+      .split(',')
+      .map((hop) => hop.trim())
+      .filter(Boolean);
+    if (hops.length > 0) return hops[hops.length - 1];
   }
-  const realIp = headers.get('x-real-ip');
-  if (realIp) return realIp;
+
   return 'unknown';
 }

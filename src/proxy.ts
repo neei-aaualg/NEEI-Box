@@ -1,82 +1,137 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { rateLimit, clientIpFromHeaders } from '@/lib/rate-limit';
+import { retryAfterSeconds } from '@/lib/api';
 
 const SESSION_COOKIE_NAME = '__Host-neei_box_session';
 
-function isProtectedPagePath(pathname: string): boolean {
-  return (
-    pathname === '/courses' ||
-    pathname.startsWith('/courses/') ||
-    pathname === '/admin' ||
-    pathname.startsWith('/admin/')
-  );
+const PROTECTED_PAGE_PREFIXES = ['/courses', '/admin'];
+const PUBLIC_API_PREFIXES = ['/api/auth', '/api/health'];
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+function matchesPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
 }
 
-const PUBLIC_API_PREFIXES = ['/api/auth', '/api/health'];
+function isProtectedPagePath(pathname: string): boolean {
+  return PROTECTED_PAGE_PREFIXES.some((p) => matchesPrefix(pathname, p));
+}
 
 function isPublicApiPath(pathname: string): boolean {
-  return PUBLIC_API_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+  return PUBLIC_API_PREFIXES.some((p) => matchesPrefix(pathname, p));
 }
 
-// Route-group rate limits. The first matching rule wins.
-const RATE_LIMITS: Array<{
-  pattern: RegExp;
+type RateRule = {
+  name: string;
   limit: number;
   windowMs: number;
-}> = [
-  // Auth endpoints are the primary abuse target (mailbox flooding, OTP churn).
-  { pattern: /^\/api\/auth\/(login|verify)/, limit: 10, windowMs: 60_000 },
-  // File downloads and previews need headroom for material thumbnails.
-  { pattern: /^\/api\/files\//, limit: 300, windowMs: 60_000 },
-  // All remaining API routes.
-  { pattern: /^\/api\//, limit: 120, windowMs: 60_000 },
-  // Page navigation (generous; protects against naive scraping).
-  { pattern: /.*/, limit: 300, windowMs: 60_000 },
+  matches: (pathname: string, method: string) => boolean;
+};
+
+// Per-IP limits, checked in order; the first matching rule wins. Routes that
+// need finer control (per email, per user) add their own limits on top.
+export const RATE_LIMITS: RateRule[] = [
+  {
+    name: 'auth',
+    limit: 10,
+    windowMs: 60_000,
+    matches: (p) => /^\/api\/auth\/(login|verify)(\/|$)/.test(p),
+  },
+  {
+    name: 'upload',
+    limit: 20,
+    windowMs: 60_000,
+    matches: (p) => matchesPrefix(p, '/api/materials/upload'),
+  },
+  {
+    name: 'files',
+    limit: 300,
+    windowMs: 60_000,
+    matches: (p) => matchesPrefix(p, '/api/files'),
+  },
+  {
+    name: 'api-write',
+    limit: 60,
+    windowMs: 60_000,
+    matches: (p, m) => matchesPrefix(p, '/api') && !SAFE_METHODS.has(m),
+  },
+  {
+    name: 'api-read',
+    limit: 120,
+    windowMs: 60_000,
+    matches: (p) => matchesPrefix(p, '/api'),
+  },
+  {
+    name: 'pages',
+    limit: 300,
+    windowMs: 60_000,
+    matches: () => true,
+  },
 ];
 
-function getRateLimit(pathname: string) {
-  for (const rule of RATE_LIMITS) {
-    if (rule.pattern.test(pathname)) return rule;
+export function getRateLimit(pathname: string, method = 'GET'): RateRule {
+  return RATE_LIMITS.find((rule) => rule.matches(pathname, method))!;
+}
+
+// Rejects state-changing API calls sent from another site. The session cookie
+// is SameSite=Lax, which already blocks most cross-site writes; this closes
+// the remaining gaps (older browsers, same-site subdomains).
+function isCrossSiteWrite(request: NextRequest): boolean {
+  if (SAFE_METHODS.has(request.method)) return false;
+
+  const origin = request.headers.get('origin');
+  if (origin) {
+    try {
+      return new URL(origin).host !== request.nextUrl.host;
+    } catch {
+      return true;
+    }
   }
-  return RATE_LIMITS[RATE_LIMITS.length - 1];
+
+  const fetchSite = request.headers.get('sec-fetch-site');
+  return fetchSite === 'cross-site';
+}
+
+function jsonResponse(
+  body: Record<string, string>,
+  status: number,
+  headers: Record<string, string> = {}
+) {
+  return NextResponse.json(body, {
+    status,
+    headers: { 'Cache-Control': 'no-store', ...headers },
+  });
 }
 
 export function proxy(request: NextRequest) {
-  const sessionCookie = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  const isAuthenticated = Boolean(sessionCookie);
-
   const { pathname } = request.nextUrl;
+  const isApi = matchesPrefix(pathname, '/api');
+  const isAuthenticated = Boolean(
+    request.cookies.get(SESSION_COOKIE_NAME)?.value
+  );
 
-  const rule = getRateLimit(pathname);
+  const rule = getRateLimit(pathname, request.method);
   const ip = clientIpFromHeaders(request.headers);
   const { allowed, retryAfterMs } = rateLimit(
-    `proxy:${rule.limit}:${rule.windowMs}:${ip}`,
+    `proxy:${rule.name}:${ip}`,
     rule.limit,
     rule.windowMs
   );
 
   if (!allowed) {
-    const seconds = retryAfterMs
-      ? Math.ceil(retryAfterMs / 1000)
-      : rule.windowMs / 1000;
-    return NextResponse.json(
-      { error: `Demasiados pedidos. Aguarda ${seconds}s e tenta novamente.` },
-      {
-        status: 429,
-        headers: {
-          'Retry-After': String(seconds),
-          'Cache-Control': 'no-store',
-        },
-      }
+    const seconds = retryAfterSeconds(retryAfterMs);
+    return jsonResponse(
+      { error: `Demasiados pedidos. Tenta outra vez daqui a ${seconds}s.` },
+      429,
+      { 'Retry-After': String(seconds) }
     );
   }
 
-  if (
-    !isAuthenticated &&
-    pathname.startsWith('/api') &&
-    !isPublicApiPath(pathname)
-  ) {
-    return NextResponse.json({ error: 'Não autorizado.' }, { status: 401 });
+  if (isApi && isCrossSiteWrite(request)) {
+    return jsonResponse({ error: 'Pedido de origem não permitida.' }, 403);
+  }
+
+  if (isApi && !isAuthenticated && !isPublicApiPath(pathname)) {
+    return jsonResponse({ error: 'Não autorizado.' }, 401);
   }
 
   if (!isAuthenticated && isProtectedPagePath(pathname)) {
@@ -92,18 +147,12 @@ export function proxy(request: NextRequest) {
   return NextResponse.next();
 }
 
-// Only these paths are processed by the proxy. Everything else — including
-// public API routes such as /api/health and /api/auth/* — is left untouched.
+// Every API route, plus every page except build assets and files served
+// from /public. API paths are listed on their own so uploaded files such as
+// /api/files/x.png are never skipped by the static-asset exclusion.
 export const config = {
   matcher: [
-    '/courses/:path*',
-    '/admin/:path*',
-    '/login',
-    '/api/auth/:path*',
-    '/api/health',
-    '/api/materials/:path*',
-    '/api/files/:path*',
-    '/api/courses/:path*',
-    '/api/admin/:path*',
+    '/api/:path*',
+    '/((?!api/|_next/static|_next/image|favicon.ico|robots.txt|.*\\.(?:png|jpg|jpeg|gif|webp|avif|svg|ico|woff2?)$).*)',
   ],
 };
