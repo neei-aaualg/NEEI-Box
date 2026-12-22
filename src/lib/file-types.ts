@@ -82,6 +82,34 @@ const INLINE_SAFE_IMAGE_EXTENSIONS = [
   'bmp',
 ];
 
+// Executables and installers have no place in a study-material library and
+// are a common malware vector, so they are refused at upload time.
+export const BLOCKED_UPLOAD_EXTENSIONS = [
+  'exe',
+  'msi',
+  'bat',
+  'cmd',
+  'com',
+  'scr',
+  'pif',
+  'cpl',
+  'ps1',
+  'vbs',
+  'vbe',
+  'wsf',
+  'jar',
+  'apk',
+  'dmg',
+  'iso',
+  'lnk',
+  'dll',
+  'sys',
+];
+
+export function isBlockedUploadExtension(ext: string): boolean {
+  return BLOCKED_UPLOAD_EXTENSIONS.includes(ext.toLowerCase());
+}
+
 export function isActiveContentExtension(ext: string): boolean {
   return ACTIVE_CONTENT_EXTENSIONS.includes(ext.toLowerCase());
 }

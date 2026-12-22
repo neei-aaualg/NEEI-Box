@@ -7,335 +7,228 @@ const prismaMocks = vi.hoisted(() => ({
     update: vi.fn(),
     delete: vi.fn(),
   },
-  material: {
-    findMany: vi.fn(),
-  },
+  material: { findMany: vi.fn() },
 }));
+const sessionMocks = vi.hoisted(() => ({ getCurrentUser: vi.fn() }));
+const storageMocks = vi.hoisted(() => ({ deleteFile: vi.fn() }));
 
-const sessionMocks = vi.hoisted(() => ({
-  getCurrentUser: vi.fn(),
-}));
-
-const storageMocks = vi.hoisted(() => ({
-  deleteFile: vi.fn(),
-}));
-
-vi.mock('@/lib/db', () => ({
-  default: prismaMocks,
-}));
-
-vi.mock('@/lib/auth/session', () => ({
-  getCurrentUser: sessionMocks.getCurrentUser,
-}));
-
-vi.mock('@/lib/storage', () => ({
-  deleteFile: storageMocks.deleteFile,
-}));
+vi.mock('@/lib/db', () => ({ default: prismaMocks }));
+vi.mock('@/lib/auth/session', () => sessionMocks);
+vi.mock('@/lib/storage', () => storageMocks);
 
 import { GET, POST } from '@/app/api/courses/route';
 import { PATCH, DELETE } from '@/app/api/courses/[id]/route';
-
-const adminUser = { id: 'admin-1', email: 'admin@neei.online', role: 'ADMIN' };
-const studentUser = {
-  id: 'student-1',
-  email: 'a12345@ualg.pt',
-  role: 'STUDENT',
-};
-
-function jsonRequest(body: unknown): Request {
-  return new Request('http://localhost/api/courses', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
-function paramsWrapper(id: string) {
-  return { params: Promise.resolve({ id }) };
-}
+import { resetRateLimits } from '@/lib/rate-limit';
+import {
+  IDS,
+  adminUser,
+  jsonRequest,
+  params,
+  studentUser,
+} from '@/test/fixtures';
 
 const dbCourse = {
-  id: 'c1',
-  name: 'Lógica Matemática',
-  year: 1,
+  id: IDS.course,
+  name: 'Redes',
+  year: 2,
   semester: 1,
-  createdAt: new Date('2026-09-01'),
-  _count: { materials: 3 },
+  createdAt: new Date('2026-03-01T00:00:00Z'),
 };
 
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetRateLimits();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+});
+
 describe('GET /api/courses', () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it('returns 401 when unauthenticated', async () => {
+  it('requires a session', async () => {
     sessionMocks.getCurrentUser.mockResolvedValue(null);
-    const res = await GET();
-    expect(res.status).toBe(401);
+    expect((await GET()).status).toBe(401);
   });
 
-  it('returns normalized courses when authenticated', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    prismaMocks.course.findMany.mockResolvedValue([dbCourse]);
-
-    const res = await GET();
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body).toEqual([
-      {
-        id: 'c1',
-        name: 'Lógica Matemática',
-        year: 1,
-        semester: 1,
-        created_at: '2026-09-01T00:00:00.000Z',
-        materials_count: 3,
-      },
+  it('counts every material for admins', async () => {
+    prismaMocks.course.findMany.mockResolvedValue([
+      { ...dbCourse, _count: { materials: 3 } },
     ]);
+    const body = await (await GET()).json();
+    expect(body[0].materials_count).toBe(3);
+    expect(
+      prismaMocks.course.findMany.mock.calls[0][0].include._count.select
+        .materials
+    ).toBe(true);
   });
 
-  it('orders courses by name ascending', async () => {
+  it('counts only approved material for students', async () => {
     sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
     prismaMocks.course.findMany.mockResolvedValue([]);
     await GET();
-    expect(prismaMocks.course.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        orderBy: { name: 'asc' },
-      })
-    );
+    expect(
+      prismaMocks.course.findMany.mock.calls[0][0].include._count.select
+        .materials
+    ).toEqual({ where: { reviewStatus: 'approved' } });
+  });
+
+  it('returns 500 on database errors', async () => {
+    prismaMocks.course.findMany.mockRejectedValue(new Error('db'));
+    expect((await GET()).status).toBe(500);
   });
 });
 
 describe('POST /api/courses', () => {
-  beforeEach(() => vi.clearAllMocks());
+  const valid = { name: '  Redes ', year: 2, semester: 1 };
 
-  it('returns 403 for non-admin users', async () => {
+  it('is admin only', async () => {
     sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    const res = await POST(
-      jsonRequest({ name: 'Cálculo', year: 1, semester: 2 })
-    );
-    expect(res.status).toBe(403);
+    expect((await POST(jsonRequest(valid))).status).toBe(403);
   });
 
-  it('returns 403 when unauthenticated', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(null);
-    const res = await POST(
-      jsonRequest({ name: 'Cálculo', year: 1, semester: 2 })
-    );
-    expect(res.status).toBe(403);
+  it.each([
+    {},
+    { ...valid, name: '' },
+    { ...valid, name: 'x'.repeat(121) },
+    { ...valid, year: 0 },
+    { ...valid, year: 7 },
+    { ...valid, semester: 3 },
+    { ...valid, semester: '1' },
+  ])('rejects invalid data %#', async (body) => {
+    expect((await POST(jsonRequest(body))).status).toBe(400);
   });
 
-  it('rejects missing name for admins', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    const res = await POST(jsonRequest({ year: 1, semester: 2 }));
-    expect(res.status).toBe(400);
+  it('rejects a non-JSON body', async () => {
+    expect((await POST(jsonRequest('x', { raw: true }))).status).toBe(400);
   });
 
-  it('rejects non-numeric year or semester', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    const res = await POST(
-      jsonRequest({ name: 'Cálculo', year: '1', semester: 2 })
-    );
-    expect(res.status).toBe(400);
-    const res2 = await POST(
-      jsonRequest({ name: 'Cálculo', year: 1, semester: '2' })
-    );
-    expect(res2.status).toBe(400);
-  });
-
-  it('rejects zero semester', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    const res = await POST(
-      jsonRequest({ name: 'Cálculo', year: 1, semester: 0 })
-    );
-    expect(res.status).toBe(400);
-  });
-
-  it('rejects semester values above 2', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    const res = await POST(
-      jsonRequest({ name: 'Cálculo', year: 1, semester: 3 })
-    );
-    expect(res.status).toBe(400);
-  });
-
-  it('rejects zero or negative year', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    const res = await POST(
-      jsonRequest({ name: 'Cálculo', year: 0, semester: 1 })
-    );
-    expect(res.status).toBe(400);
-    const res2 = await POST(
-      jsonRequest({ name: 'Cálculo', year: -2, semester: 1 })
-    );
-    expect(res2.status).toBe(400);
-  });
-
-  it('rejects fractional year or semester', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    const res = await POST(
-      jsonRequest({ name: 'Cálculo', year: 1.5, semester: 1 })
-    );
-    expect(res.status).toBe(400);
-  });
-
-  it('creates a course trimmed and returns it normalized', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.course.create.mockResolvedValue({
-      id: 'c2',
-      name: 'Cálculo',
-      year: 1,
-      semester: 2,
-      createdAt: new Date('2026-09-02'),
-    });
-    const res = await POST(
-      jsonRequest({ name: '  Cálculo  ', year: 1, semester: 2 })
-    );
+  it('creates a trimmed course', async () => {
+    prismaMocks.course.create.mockResolvedValue(dbCourse);
+    const res = await POST(jsonRequest(valid));
     expect(res.status).toBe(200);
     expect(prismaMocks.course.create).toHaveBeenCalledWith({
-      data: { name: 'Cálculo', year: 1, semester: 2 },
+      data: { name: 'Redes', year: 2, semester: 1 },
     });
-    const body = await res.json();
-    expect(body.materials_count).toBe(0);
-    expect(body.name).toBe('Cálculo');
+    expect((await res.json()).materials_count).toBe(0);
   });
 
-  it('returns 500 when the database throws', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.course.create.mockRejectedValue(new Error('db down'));
-    const res = await POST(
-      jsonRequest({ name: 'Cálculo', year: 1, semester: 2 })
-    );
-    expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('db down');
+  it('is rate limited per admin', async () => {
+    prismaMocks.course.create.mockResolvedValue(dbCourse);
+    for (let i = 0; i < 30; i++) await POST(jsonRequest(valid));
+    expect((await POST(jsonRequest(valid))).status).toBe(429);
+  });
+
+  it('returns 500 on database errors', async () => {
+    prismaMocks.course.create.mockRejectedValue(new Error('db'));
+    expect((await POST(jsonRequest(valid))).status).toBe(500);
   });
 });
 
 describe('PATCH /api/courses/[id]', () => {
-  beforeEach(() => vi.clearAllMocks());
+  const patch = (body: unknown, id: string = IDS.course, raw = false) =>
+    PATCH(jsonRequest(body, { method: 'PATCH', raw }), params({ id }));
 
-  it('returns 403 for non-admin users', async () => {
+  it('is admin only', async () => {
     sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    const res = await PATCH(
-      jsonRequest({ name: 'Novo Nome' }),
-      paramsWrapper('c1')
-    );
-    expect(res.status).toBe(403);
+    expect((await patch({ name: 'X' })).status).toBe(403);
   });
 
-  it('returns 403 when unauthenticated', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(null);
-    const res = await PATCH(
-      jsonRequest({ name: 'Novo Nome' }),
-      paramsWrapper('c1')
-    );
-    expect(res.status).toBe(403);
+  it('returns 404 for malformed ids', async () => {
+    expect((await patch({ name: 'X' }, 'nope')).status).toBe(404);
   });
 
-  it('updates the name with trimming', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+  it.each([{ name: '' }, { name: 5 }, { year: 9 }, { semester: 0 }])(
+    'rejects invalid fields %#',
+    async (body) => {
+      expect((await patch(body)).status).toBe(400);
+    }
+  );
+
+  it('rejects a non-JSON body', async () => {
+    expect((await patch('x', IDS.course, true)).status).toBe(400);
+  });
+
+  it('updates only the fields that were sent', async () => {
     prismaMocks.course.update.mockResolvedValue({
       ...dbCourse,
-      name: 'Novo Nome',
+      name: 'Redes II',
+      _count: { materials: 4 },
     });
-    const res = await PATCH(
-      jsonRequest({ name: '  Novo Nome  ' }),
-      paramsWrapper('c1')
-    );
+    const res = await patch({ name: ' Redes II ', year: 3, semester: 2 });
     expect(res.status).toBe(200);
-    expect(prismaMocks.course.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: { name: 'Novo Nome' },
-      })
-    );
+    expect(prismaMocks.course.update.mock.calls[0][0].data).toEqual({
+      name: 'Redes II',
+      year: 3,
+      semester: 2,
+    });
+    expect((await res.json()).materials_count).toBe(4);
   });
 
-  it('updates year and semester when numeric', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.course.update.mockResolvedValue({ ...dbCourse, year: 2 });
-    const res = await PATCH(jsonRequest({ year: 2 }), paramsWrapper('c1'));
-    expect(res.status).toBe(200);
-    expect(prismaMocks.course.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { year: 2 } })
-    );
-  });
-
-  it('rejects non-numeric updates', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    const res = await PATCH(jsonRequest({ year: 'lixo' }), paramsWrapper('c1'));
-    expect(res.status).toBe(400);
-    const res2 = await PATCH(jsonRequest({ semester: 0 }), paramsWrapper('c1'));
-    expect(res2.status).toBe(400);
-  });
-
-  it('returns a normalized response with materials_count', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+  it('accepts an empty update', async () => {
     prismaMocks.course.update.mockResolvedValue({
       ...dbCourse,
-      _count: { materials: 7 },
+      _count: { materials: 0 },
     });
-    const res = await PATCH(jsonRequest({ name: 'X' }), paramsWrapper('c1'));
-    const body = await res.json();
-    expect(body.materials_count).toBe(7);
-    expect(body.created_at).toBe('2026-09-01T00:00:00.000Z');
+    await patch({});
+    expect(prismaMocks.course.update.mock.calls[0][0].data).toEqual({});
   });
 
-  it('returns 500 when the update throws', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.course.update.mockRejectedValue(new Error('db down'));
-    const res = await PATCH(jsonRequest({ name: 'X' }), paramsWrapper('c1'));
-    expect(res.status).toBe(500);
+  it('is rate limited per admin', async () => {
+    prismaMocks.course.update.mockResolvedValue({
+      ...dbCourse,
+      _count: { materials: 0 },
+    });
+    for (let i = 0; i < 30; i++) await patch({});
+    expect((await patch({})).status).toBe(429);
+  });
+
+  it('returns 500 on database errors', async () => {
+    prismaMocks.course.update.mockRejectedValue(new Error('db'));
+    expect((await patch({ name: 'X' })).status).toBe(500);
   });
 });
 
 describe('DELETE /api/courses/[id]', () => {
-  beforeEach(() => vi.clearAllMocks());
+  const del = (id: string = IDS.course) =>
+    DELETE(new Request('http://localhost'), params({ id }));
 
-  it('returns 403 for non-admin users', async () => {
+  it('is admin only', async () => {
     sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    const res = await DELETE(
-      new Request('http://localhost'),
-      paramsWrapper('c1')
-    );
-    expect(res.status).toBe(403);
+    expect((await del()).status).toBe(403);
   });
 
-  it('returns 403 when unauthenticated', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(null);
-    const res = await DELETE(
-      new Request('http://localhost'),
-      paramsWrapper('c1')
-    );
-    expect(res.status).toBe(403);
+  it('returns 404 for malformed ids', async () => {
+    expect((await del('nope')).status).toBe(404);
   });
 
-  it('deletes the files of every material in the course', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    storageMocks.deleteFile.mockResolvedValue(true);
+  it('deletes the course, then its stored files', async () => {
     prismaMocks.material.findMany.mockResolvedValue([
-      { storagePath: 'u1/a.pdf' },
+      { storagePath: 'u/a.pdf' },
       { storagePath: null },
-      { storagePath: 'u1/b.pdf' },
+      { storagePath: 'u/b.pdf' },
     ]);
-    prismaMocks.course.delete.mockResolvedValue({});
-
-    const res = await DELETE(
-      new Request('http://localhost'),
-      paramsWrapper('c1')
-    );
+    const res = await del();
     expect(res.status).toBe(200);
-    expect(storageMocks.deleteFile).toHaveBeenCalledWith('u1/a.pdf');
-    expect(storageMocks.deleteFile).toHaveBeenCalledWith('u1/b.pdf');
-    expect(storageMocks.deleteFile).toHaveBeenCalledTimes(2);
     expect(prismaMocks.course.delete).toHaveBeenCalledWith({
-      where: { id: 'c1' },
+      where: { id: IDS.course },
     });
+    expect(storageMocks.deleteFile.mock.calls).toEqual([
+      ['u/a.pdf'],
+      ['u/b.pdf'],
+    ]);
   });
 
-  it('returns 500 when deletion throws', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.material.findMany.mockRejectedValue(new Error('db down'));
-    const res = await DELETE(
-      new Request('http://localhost'),
-      paramsWrapper('c1')
-    );
-    expect(res.status).toBe(500);
+  it('keeps the files when the database delete fails', async () => {
+    prismaMocks.material.findMany.mockResolvedValue([
+      { storagePath: 'u/a.pdf' },
+    ]);
+    prismaMocks.course.delete.mockRejectedValue(new Error('db'));
+    expect((await del()).status).toBe(500);
+    expect(storageMocks.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it('is rate limited per admin', async () => {
+    prismaMocks.material.findMany.mockResolvedValue([]);
+    prismaMocks.course.delete.mockResolvedValue(dbCourse);
+    for (let i = 0; i < 30; i++) await del();
+    expect((await del()).status).toBe(429);
   });
 });

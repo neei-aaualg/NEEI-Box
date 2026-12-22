@@ -52,7 +52,12 @@ export async function getCurrentUser(): Promise<User | null> {
       include: { user: true },
     });
 
-    if (!session || session.expiresAt < new Date()) {
+    if (!session) return null;
+
+    if (session.expiresAt < new Date()) {
+      await prisma.session
+        .delete({ where: { id: session.id } })
+        .catch(() => undefined);
       return null;
     }
 
@@ -74,6 +79,6 @@ export async function destroySession() {
     }
     cookieStore.delete(SESSION_COOKIE_NAME);
   } catch {
-    // Ignore error on logout
+    // Logging out must always succeed from the user's point of view.
   }
 }

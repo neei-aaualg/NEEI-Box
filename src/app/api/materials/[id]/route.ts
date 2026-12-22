@@ -1,49 +1,47 @@
 import { NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/auth/session';
 import prisma from '@/lib/db';
-import { deleteFile } from '@/lib/storage';
+import { requireAdmin } from '@/lib/auth/guards';
+import { jsonError, limitOrNull, logServerError } from '@/lib/api';
 import { clientFacingError } from '@/lib/http';
+import { deleteFile } from '@/lib/storage';
+import { isUuid } from '@/lib/validation';
+
+const WRITE_LIMIT = 60;
+const WRITE_WINDOW_MS = 60_000;
 
 export async function DELETE(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const guard = await requireAdmin();
+    if (guard.response) return guard.response;
+
+    const limited = limitOrNull(
+      `materials:${guard.user.id}`,
+      WRITE_LIMIT,
+      WRITE_WINDOW_MS
+    );
+    if (limited) return limited;
+
     const { id } = await params;
-    const user = await getCurrentUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'Não autorizado.' }, { status: 401 });
-    }
-
-    if (user.role !== 'ADMIN') {
-      return NextResponse.json(
-        { error: 'Acesso negado. Apenas administradores.' },
-        { status: 403 }
-      );
-    }
+    if (!isUuid(id)) return jsonError('Material não encontrado.', 404);
 
     const material = await prisma.material.findUnique({
       where: { id },
       select: { storagePath: true },
     });
-
-    if (!material) {
-      return NextResponse.json(
-        { error: 'Material não encontrado.' },
-        { status: 404 }
-      );
-    }
-
-    if (material.storagePath) {
-      await deleteFile(material.storagePath);
-    }
+    if (!material) return jsonError('Material não encontrado.', 404);
 
     await prisma.material.delete({ where: { id } });
+    if (material.storagePath) await deleteFile(material.storagePath);
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    const message = clientFacingError(error, 'Erro ao eliminar material.');
-    return NextResponse.json({ error: message }, { status: 500 });
+    logServerError('materials/[id]', error);
+    return jsonError(
+      clientFacingError(error, 'Erro ao eliminar o material.'),
+      500
+    );
   }
 }

@@ -1,312 +1,216 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const sessionMocks = vi.hoisted(() => ({
-  getCurrentUser: vi.fn(),
-}));
-
+const sessionMocks = vi.hoisted(() => ({ getCurrentUser: vi.fn() }));
 const prismaMocks = vi.hoisted(() => ({
-  course: {
-    findUnique: vi.fn(),
-  },
-  material: {
-    create: vi.fn(),
-  },
+  course: { findUnique: vi.fn() },
+  material: { create: vi.fn() },
 }));
-
 const storageMocks = vi.hoisted(() => ({
   saveFileStream: vi.fn(),
   checkStorageCapacity: vi.fn(),
   FileSizeLimitError: class FileSizeLimitError extends Error {},
 }));
 
-vi.mock('@/lib/auth/session', () => ({
-  getCurrentUser: sessionMocks.getCurrentUser,
-}));
-
-vi.mock('@/lib/db', () => ({
-  default: prismaMocks,
-}));
-
+vi.mock('@/lib/auth/session', () => sessionMocks);
+vi.mock('@/lib/db', () => ({ default: prismaMocks }));
 vi.mock('@/lib/storage', () => ({
-  saveFileStream: storageMocks.saveFileStream,
-  checkStorageCapacity: storageMocks.checkStorageCapacity,
-  FileSizeLimitError: storageMocks.FileSizeLimitError,
-  MAX_FILE_SIZE_MB: 50,
-  MAX_FILE_SIZE_BYTES: 50 * 1024 * 1024,
+  ...storageMocks,
+  MAX_FILE_SIZE_MB: 1,
+  MAX_FILE_SIZE_BYTES: 1024 * 1024,
 }));
 
 import { POST } from '@/app/api/materials/upload/route';
+import { resetRateLimits } from '@/lib/rate-limit';
+import { IDS, adminUser, studentUser } from '@/test/fixtures';
 
-const adminUser = { id: 'admin-1', email: 'admin@neei.online', role: 'ADMIN' };
-const studentUser = {
-  id: 'student-1',
-  email: 'a12345@ualg.pt',
-  role: 'STUDENT',
-};
+const baseFields = { course_id: IDS.course, title: '  Resumo  ' };
 
-const dbCourse = { id: 'c1' };
-
-function formRequest(fields: Record<string, unknown>, file?: File): Request {
+function upload(
+  fields: Record<string, string | undefined> = baseFields,
+  file: File | string | null = pdf(),
+  headers: Record<string, string> = {}
+) {
   const form = new FormData();
-  if (file) form.append('file', file);
+  if (file !== null) form.append('file', file);
   for (const [key, value] of Object.entries(fields)) {
-    if (value !== undefined) form.append(key, String(value));
+    if (value !== undefined) form.append(key, value);
   }
-  return new Request('http://localhost/api/materials/upload', {
-    method: 'POST',
-    body: form,
+  return POST(
+    new Request('http://localhost/api/materials/upload', {
+      method: 'POST',
+      body: form,
+      headers,
+    })
+  );
+}
+
+function pdf(name = 'apontamentos.pdf', size = 16): File {
+  return new File([new Uint8Array(size).fill(65)], name, {
+    type: 'application/pdf',
   });
 }
 
-function pdfFile(name = 'apontamentos.pdf', size = 1024): File {
-  const bytes = new Uint8Array(size).fill(65);
-  return new File([bytes], name, { type: 'application/pdf' });
-}
-
-const createdMaterial = {
-  id: 'm1',
-  courseId: 'c1',
-  title: 'Apontamentos',
-  description: 'Lógica',
-  storagePath: 'student-1/abc-apontamentos.pdf',
-  webUrl: '/api/files/student-1/abc-apontamentos.pdf',
+const created = {
+  id: IDS.material,
+  courseId: IDS.course,
+  title: 'Resumo',
+  description: '',
+  storagePath: `${IDS.student}/x-apontamentos.pdf`,
+  webUrl: `/api/files/${IDS.student}/x-apontamentos.pdf`,
   fileName: 'apontamentos.pdf',
-  reviewStatus: 'approved',
-  uploadedById: 'student-1',
-  createdAt: new Date('2026-09-01'),
+  fileType: 'pdf',
+  fileSize: 16,
+  reviewStatus: 'pending',
+  uploadedById: IDS.student,
+  createdAt: new Date('2026-05-01T00:00:00Z'),
 };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetRateLimits();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
+  storageMocks.checkStorageCapacity.mockResolvedValue({ allowed: true });
+  prismaMocks.course.findUnique.mockResolvedValue({ id: IDS.course });
+  storageMocks.saveFileStream.mockImplementation(async (path: string) => ({
+    storagePath: path,
+    webUrl: `/api/files/${path}`,
+  }));
+  prismaMocks.material.create.mockResolvedValue(created);
+});
 
 describe('POST /api/materials/upload', () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it('returns 401 when unauthenticated', async () => {
+  it('requires a session', async () => {
     sessionMocks.getCurrentUser.mockResolvedValue(null);
-    const res = await POST(
-      formRequest({ course_id: 'c1', title: 'T' }, pdfFile())
-    );
-    expect(res.status).toBe(401);
+    expect((await upload()).status).toBe(401);
   });
 
-  it('returns 400 when required fields are missing', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    let res = await POST(formRequest({ title: 'T' }, pdfFile()));
-    expect(res.status).toBe(400);
-
-    res = await POST(formRequest({ course_id: 'c1' }, pdfFile()));
-    expect(res.status).toBe(400);
-
-    res = await POST(formRequest({ course_id: 'c1', title: 'T' }));
-    expect(res.status).toBe(400);
-  });
-
-  it('returns 413 when the file exceeds the size limit', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    const oversized = pdfFile('big.pdf', 50 * 1024 * 1024 + 1);
-    const res = await POST(
-      formRequest({ course_id: 'c1', title: 'T' }, oversized)
-    );
+  it('refuses bodies whose declared size is too large', async () => {
+    const res = await upload(baseFields, pdf(), {
+      'content-length': String(3 * 1024 * 1024),
+    });
     expect(res.status).toBe(413);
-    expect((await res.json()).error).toContain('50 MB');
   });
 
-  it('does not check course existence when the file is too large', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    const oversized = pdfFile('big.pdf', 50 * 1024 * 1024 + 1);
-    await POST(formRequest({ course_id: 'c1', title: 'T' }, oversized));
-    expect(prismaMocks.course.findUnique).not.toHaveBeenCalled();
+  it('returns 400 when the body is not multipart', async () => {
+    const res = await POST(
+      new Request('http://localhost/api/materials/upload', {
+        method: 'POST',
+        body: 'plain',
+        headers: { 'content-type': 'text/plain' },
+      })
+    );
+    expect(res.status).toBe(400);
   });
 
-  it('returns 507 when storage capacity is exceeded', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
+  it.each([
+    [{ title: 'T' }, pdf()],
+    [{ ...baseFields, course_id: 'nope' }, pdf()],
+    [{ course_id: IDS.course }, pdf()],
+    [{ ...baseFields, title: 'x'.repeat(161) }, pdf()],
+    [baseFields, null],
+    [baseFields, 'not-a-file'],
+  ])('rejects missing or invalid fields %#', async (fields, file) => {
+    expect((await upload(fields, file)).status).toBe(400);
+  });
+
+  it('rejects descriptions over the limit', async () => {
+    const res = await upload({ ...baseFields, description: 'x'.repeat(501) });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('500');
+  });
+
+  it('rejects executables', async () => {
+    expect((await upload(baseFields, pdf('setup.exe'))).status).toBe(415);
+  });
+
+  it('rejects empty files', async () => {
+    expect((await upload(baseFields, pdf('a.pdf', 0))).status).toBe(400);
+  });
+
+  it('rejects files over the size limit', async () => {
+    const res = await upload(baseFields, pdf('a.pdf', 1024 * 1024 + 1));
+    expect(res.status).toBe(413);
+  });
+
+  it('returns 507 when the volume is full', async () => {
     storageMocks.checkStorageCapacity.mockResolvedValue({
       allowed: false,
-      error: 'Capacidade máxima de armazenamento atingida.',
+      error: 'Cheio.',
     });
-    const res = await POST(
-      formRequest({ course_id: 'c1', title: 'T' }, pdfFile())
-    );
+    const res = await upload();
     expect(res.status).toBe(507);
-    expect((await res.json()).error).toContain('Capacidade máxima');
+    expect((await res.json()).error).toBe('Cheio.');
   });
 
-  it('returns 404 when the course is not found', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    storageMocks.checkStorageCapacity.mockResolvedValue({ allowed: true });
+  it('uses a default message when the capacity check gives none', async () => {
+    storageMocks.checkStorageCapacity.mockResolvedValue({ allowed: false });
+    expect((await (await upload()).json()).error).toContain('espaço');
+  });
+
+  it('returns 404 for an unknown course', async () => {
     prismaMocks.course.findUnique.mockResolvedValue(null);
-    const res = await POST(
-      formRequest({ course_id: 'missing', title: 'T' }, pdfFile())
-    );
-    expect(res.status).toBe(404);
+    expect((await upload()).status).toBe(404);
   });
 
-  it('saves the file under the user directory with a sanitized name', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    storageMocks.checkStorageCapacity.mockResolvedValue({ allowed: true });
-    prismaMocks.course.findUnique.mockResolvedValue(dbCourse);
-    storageMocks.saveFileStream.mockResolvedValue({
-      storagePath: 'student-1/uuid-Apontamentos Logica.pdf',
-      webUrl: '/api/files/student-1/uuid-Apontamentos Logica.pdf',
-    });
-    prismaMocks.material.create.mockResolvedValue(createdMaterial);
-
-    await POST(
-      formRequest(
-        {
-          course_id: 'c1',
-          title: 'T',
-          original_name: 'Apontamentos Lógica.pdf',
-        },
-        pdfFile('Apontamentos Lógica.pdf')
-      )
+  it('stores student uploads as pending under the user folder', async () => {
+    const res = await upload({ ...baseFields, description: ' Teórica ' });
+    expect(res.status).toBe(200);
+    const path = storageMocks.saveFileStream.mock.calls[0][0] as string;
+    expect(path).toMatch(
+      new RegExp(`^${IDS.student}/[0-9a-f-]{36}-apontamentos\\.pdf$`)
     );
-    expect(storageMocks.saveFileStream).toHaveBeenCalledWith(
-      expect.stringMatching(/^student-1\/[0-9a-f-]+-Apontamentos_Logica\.pdf$/),
-      expect.any(Object)
-    );
-  });
-
-  it('creates a pending material for student uploads', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    storageMocks.checkStorageCapacity.mockResolvedValue({ allowed: true });
-    prismaMocks.course.findUnique.mockResolvedValue(dbCourse);
-    storageMocks.saveFileStream.mockResolvedValue({
-      storagePath: 'student-1/u-a.pdf',
-      webUrl: '/api/files/student-1/u-a.pdf',
-    });
-    prismaMocks.material.create.mockResolvedValue({
-      ...createdMaterial,
+    expect(prismaMocks.material.create.mock.calls[0][0].data).toMatchObject({
+      title: 'Resumo',
+      description: 'Teórica',
       reviewStatus: 'pending',
+      fileName: 'apontamentos.pdf',
+      fileType: 'pdf',
+      fileSize: 16,
     });
-
-    const res = await POST(
-      formRequest(
-        { course_id: 'c1', title: 'T', description: 'Lógica' },
-        pdfFile()
-      )
-    );
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.material.review_status).toBe('pending');
-    expect(body.message).toMatch(/aprovação/);
-    expect(prismaMocks.material.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ reviewStatus: 'pending' }),
-      })
-    );
+    expect((await res.json()).message).toContain('aprovar');
   });
 
-  it('creates an approved material for admin uploads', async () => {
+  it('publishes admin uploads straight away', async () => {
     sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    storageMocks.checkStorageCapacity.mockResolvedValue({ allowed: true });
-    prismaMocks.course.findUnique.mockResolvedValue(dbCourse);
-    storageMocks.saveFileStream.mockResolvedValue({
-      storagePath: 'admin-1/u-a.pdf',
-      webUrl: '/api/files/admin-1/u-a.pdf',
-    });
-    prismaMocks.material.create.mockResolvedValue(createdMaterial);
-
-    const res = await POST(
-      formRequest(
-        { course_id: 'c1', title: 'T', description: 'Lógica' },
-        pdfFile()
-      )
+    const res = await upload();
+    expect(prismaMocks.material.create.mock.calls[0][0].data.reviewStatus).toBe(
+      'approved'
     );
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(prismaMocks.material.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ reviewStatus: 'approved' }),
-      })
-    );
-    expect(body.message).toMatch(/adicionado com sucesso/i);
+    expect((await res.json()).message).toBe('Material publicado.');
   });
 
-  it('stores the original file name, not the sanitized one', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    storageMocks.checkStorageCapacity.mockResolvedValue({ allowed: true });
-    prismaMocks.course.findUnique.mockResolvedValue(dbCourse);
-    storageMocks.saveFileStream.mockResolvedValue({
-      storagePath: 'student-1/u.pdf',
-      webUrl: '/api/files/student-1/u.pdf',
-    });
-    prismaMocks.material.create.mockResolvedValue(createdMaterial);
-
-    await POST(
-      formRequest(
-        { course_id: 'c1', title: 'T', original_name: 'Apont. Lógicà.pdf' },
-        pdfFile('Apont. Lógicà.pdf')
-      )
+  it('prefers original_name, then the file name, then a default', async () => {
+    await upload({ ...baseFields, original_name: 'Exame 2025.pdf' });
+    expect(prismaMocks.material.create.mock.calls[0][0].data.fileName).toBe(
+      'Exame 2025.pdf'
     );
-    expect(prismaMocks.material.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          fileName: 'Apont. Lógicà.pdf',
-          fileType: 'pdf',
-          fileSize: 1024,
-        }),
-      })
+
+    await upload(baseFields, pdf('slides.pptx'));
+    expect(prismaMocks.material.create.mock.calls[1][0].data.fileName).toBe(
+      'slides.pptx'
+    );
+
+    await upload(baseFields, pdf(' '));
+    expect(prismaMocks.material.create.mock.calls[2][0].data.fileName).toBe(
+      'material'
     );
   });
 
-  it('uses the uploaded file name when original_name is absent', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    storageMocks.checkStorageCapacity.mockResolvedValue({ allowed: true });
-    prismaMocks.course.findUnique.mockResolvedValue(dbCourse);
-    storageMocks.saveFileStream.mockResolvedValue({
-      storagePath: 'student-1/u.pdf',
-      webUrl: '/api/files/student-1/u.pdf',
-    });
-    prismaMocks.material.create.mockResolvedValue(createdMaterial);
-
-    await POST(formRequest({ course_id: 'c1', title: 'T' }, pdfFile('a.pdf')));
-    expect(prismaMocks.material.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ fileName: 'a.pdf' }),
-      })
-    );
-  });
-
-  it('normalizes an empty description to an empty string', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    storageMocks.checkStorageCapacity.mockResolvedValue({ allowed: true });
-    prismaMocks.course.findUnique.mockResolvedValue(dbCourse);
-    storageMocks.saveFileStream.mockResolvedValue({
-      storagePath: 'student-1/u.pdf',
-      webUrl: '/api/files/student-1/u.pdf',
-    });
-    prismaMocks.material.create.mockResolvedValue(createdMaterial);
-
-    await POST(formRequest({ course_id: 'c1', title: 'T' }, pdfFile()));
-    expect(prismaMocks.material.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ description: '' }),
-      })
-    );
-  });
-
-  it('returns 500 when saving the file fails', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    storageMocks.checkStorageCapacity.mockResolvedValue({ allowed: true });
-    prismaMocks.course.findUnique.mockResolvedValue(dbCourse);
-    storageMocks.saveFileStream.mockRejectedValue(new Error('disk full'));
-    const res = await POST(
-      formRequest({ course_id: 'c1', title: 'T' }, pdfFile())
-    );
-    expect(res.status).toBe(500);
-  });
-
-  it('returns 413 when the streamed file exceeds the size limit mid-write', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    storageMocks.checkStorageCapacity.mockResolvedValue({ allowed: true });
-    prismaMocks.course.findUnique.mockResolvedValue(dbCourse);
+  it('maps a mid-stream size overflow to 413', async () => {
     storageMocks.saveFileStream.mockRejectedValue(
-      new storageMocks.FileSizeLimitError(
-        'O ficheiro excede o limite máximo permitido de 50 MB.'
-      )
+      new storageMocks.FileSizeLimitError('too big')
     );
-    const res = await POST(
-      formRequest({ course_id: 'c1', title: 'T' }, pdfFile())
-    );
-    expect(res.status).toBe(413);
+    expect((await upload()).status).toBe(413);
+  });
+
+  it('returns 500 when saving fails for another reason', async () => {
+    storageMocks.saveFileStream.mockRejectedValue(new Error('disk'));
+    expect((await upload()).status).toBe(500);
+  });
+
+  it('limits uploads per user', async () => {
+    for (let i = 0; i < 30; i++) await upload();
+    expect((await upload()).status).toBe(429);
   });
 });

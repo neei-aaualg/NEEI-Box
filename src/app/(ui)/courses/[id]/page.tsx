@@ -2,13 +2,12 @@ import { notFound, redirect } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getCurrentUser } from '@/lib/auth/session';
 import prisma from '@/lib/db';
+import { serializeMaterial } from '@/lib/serializers';
+import { isUuid } from '@/lib/validation';
 import MaterialsManager from './MaterialsManager';
-import type { Material } from '@/lib/types';
 
 interface PageProps {
-  params: Promise<{
-    id: string;
-  }>;
+  params: Promise<{ id: string }>;
 }
 
 export const metadata: Metadata = {
@@ -18,10 +17,8 @@ export const metadata: Metadata = {
 export default async function CourseMaterialsPage({ params }: PageProps) {
   const { id } = await params;
   const user = await getCurrentUser();
-
-  if (!user) {
-    redirect('/login?expired=1');
-  }
+  if (!user) redirect('/login?expired=1');
+  if (!isUuid(id)) notFound();
 
   const isAdmin = user.role === 'ADMIN';
 
@@ -29,33 +26,24 @@ export default async function CourseMaterialsPage({ params }: PageProps) {
     where: { id },
     select: { id: true, name: true },
   });
+  if (!course) notFound();
 
-  if (!course) {
-    notFound();
-  }
-
+  // Students never receive other people's pending uploads, not even hidden
+  // in the page payload.
   const materials = await prisma.material.findMany({
-    where: { courseId: id },
+    where: isAdmin
+      ? { courseId: id }
+      : {
+          courseId: id,
+          OR: [{ reviewStatus: 'approved' }, { uploadedById: user.id }],
+        },
     orderBy: { createdAt: 'desc' },
   });
-
-  const normalized: Material[] = materials.map((m) => ({
-    id: m.id,
-    course_id: m.courseId,
-    title: m.title,
-    description: m.description,
-    storage_path: m.storagePath,
-    web_url: m.webUrl,
-    file_name: m.fileName,
-    review_status: m.reviewStatus as Material['review_status'],
-    uploaded_by: m.uploadedById,
-    created_at: m.createdAt.toISOString(),
-  }));
 
   return (
     <MaterialsManager
       course={course}
-      initialMaterials={normalized}
+      initialMaterials={materials.map(serializeMaterial)}
       isAdmin={isAdmin}
     />
   );

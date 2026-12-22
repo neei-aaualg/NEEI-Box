@@ -20,17 +20,15 @@ export async function createAndSendOtp(
   try {
     const normalizedEmail = email.trim().toLowerCase();
 
-    // Generate random 6-digit OTP
     const code = crypto.randomInt(100000, 1000000).toString();
     const tokenHash = hashOtp(code);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
-    // Delete existing tokens for this email
+    // Only the newest code is valid.
     await prisma.otpToken.deleteMany({
       where: { email: normalizedEmail },
     });
 
-    // Save token
     await prisma.otpToken.create({
       data: {
         email: normalizedEmail,
@@ -39,7 +37,6 @@ export async function createAndSendOtp(
       },
     });
 
-    // Send email
     await sendOtpEmail(normalizedEmail, code);
 
     return { success: true };
@@ -88,7 +85,7 @@ export async function verifyOtpCode(
       return { success: false, error: 'Código incorreto.' };
     }
 
-    // Valid code, consume it
+    // Codes are single use.
     await prisma.otpToken.delete({ where: { id: tokenRecord.id } });
     return { success: true };
   } catch (err) {

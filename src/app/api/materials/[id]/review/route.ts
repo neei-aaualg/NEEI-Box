@@ -1,63 +1,58 @@
 import { NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/auth/session';
 import prisma from '@/lib/db';
-import { deleteFile } from '@/lib/storage';
+import { requireAdmin } from '@/lib/auth/guards';
+import {
+  jsonError,
+  limitOrNull,
+  logServerError,
+  readJsonObject,
+} from '@/lib/api';
 import { clientFacingError } from '@/lib/http';
+import { serializeMaterial } from '@/lib/serializers';
+import { deleteFile } from '@/lib/storage';
+import { isUuid } from '@/lib/validation';
 
-const ALLOWED_STATUSES = ['approved', 'rejected'];
+const WRITE_LIMIT = 60;
+const WRITE_WINDOW_MS = 60_000;
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const guard = await requireAdmin();
+    if (guard.response) return guard.response;
+
+    const limited = limitOrNull(
+      `materials:${guard.user.id}`,
+      WRITE_LIMIT,
+      WRITE_WINDOW_MS
+    );
+    if (limited) return limited;
+
     const { id } = await params;
-    const user = await getCurrentUser();
+    if (!isUuid(id)) return jsonError('Material não encontrado.', 404);
 
-    if (!user) {
-      return NextResponse.json({ error: 'Não autorizado.' }, { status: 401 });
-    }
-
-    if (user.role !== 'ADMIN') {
-      return NextResponse.json(
-        { error: 'Acesso negado. Apenas administradores.' },
-        { status: 403 }
-      );
-    }
-
-    const body = await request.json();
-    const { status } = body as { status?: string };
-
-    if (!status || !ALLOWED_STATUSES.includes(status)) {
-      return NextResponse.json(
-        { error: 'Estado inválido. Usa approved ou rejected.' },
-        { status: 400 }
-      );
+    const body = await readJsonObject(request);
+    const status = body?.status;
+    if (status !== 'approved' && status !== 'rejected') {
+      return jsonError('Estado inválido. Usa approved ou rejected.', 400);
     }
 
     const material = await prisma.material.findUnique({
       where: { id },
       select: { id: true, storagePath: true },
     });
-
-    if (!material) {
-      return NextResponse.json(
-        { error: 'Material não encontrado.' },
-        { status: 404 }
-      );
-    }
+    if (!material) return jsonError('Material não encontrado.', 404);
 
     if (status === 'rejected') {
-      if (material.storagePath) {
-        await deleteFile(material.storagePath);
-      }
-
       await prisma.material.delete({ where: { id } });
+      if (material.storagePath) await deleteFile(material.storagePath);
 
       return NextResponse.json({
         success: true,
         deleted: true,
-        message: 'Material rejeitado e removido.',
+        message: 'Material rejeitado e apagado.',
       });
     }
 
@@ -67,22 +62,14 @@ export async function POST(
     });
 
     return NextResponse.json({
-      material: {
-        id: updated.id,
-        course_id: updated.courseId,
-        title: updated.title,
-        description: updated.description,
-        storage_path: updated.storagePath,
-        web_url: updated.webUrl,
-        file_name: updated.fileName,
-        review_status: updated.reviewStatus,
-        uploaded_by: updated.uploadedById,
-        created_at: updated.createdAt.toISOString(),
-      },
-      message: 'Material aprovado com sucesso.',
+      material: serializeMaterial(updated),
+      message: 'Material aprovado.',
     });
   } catch (error) {
-    const message = clientFacingError(error, 'Erro ao processar revisão.');
-    return NextResponse.json({ error: message }, { status: 500 });
+    logServerError('materials/[id]/review', error);
+    return jsonError(
+      clientFacingError(error, 'Erro ao rever o material.'),
+      500
+    );
   }
 }

@@ -1,84 +1,87 @@
 import { NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/auth/session';
 import prisma from '@/lib/db';
+import { requireAdmin, requireUser } from '@/lib/auth/guards';
+import {
+  jsonError,
+  limitOrNull,
+  logServerError,
+  readJsonObject,
+} from '@/lib/api';
 import { clientFacingError } from '@/lib/http';
+import { serializeCourse } from '@/lib/serializers';
+import {
+  LIMITS,
+  cleanText,
+  isValidSemester,
+  isValidYear,
+} from '@/lib/validation';
+
+const WRITE_LIMIT = 30;
+const WRITE_WINDOW_MS = 60_000;
 
 export async function GET() {
-  const user = await getCurrentUser();
-  if (!user) {
-    return NextResponse.json({ error: 'Não autorizado.' }, { status: 401 });
-  }
+  try {
+    const guard = await requireUser();
+    if (guard.response) return guard.response;
 
-  const courses = await prisma.course.findMany({
-    include: {
-      _count: {
-        select: { materials: true },
+    const isAdmin = guard.user.role === 'ADMIN';
+    const courses = await prisma.course.findMany({
+      include: {
+        _count: {
+          select: {
+            materials: isAdmin ? true : { where: { reviewStatus: 'approved' } },
+          },
+        },
       },
-    },
-    orderBy: { name: 'asc' },
-  });
+      orderBy: { name: 'asc' },
+    });
 
-  const normalized = courses.map((course) => ({
-    id: course.id,
-    name: course.name,
-    year: course.year,
-    semester: course.semester,
-    created_at: course.createdAt.toISOString(),
-    materials_count: course._count.materials,
-  }));
-
-  return NextResponse.json(normalized);
+    return NextResponse.json(
+      courses.map((course) => serializeCourse(course, course._count.materials))
+    );
+  } catch (error) {
+    logServerError('courses', error);
+    return jsonError(
+      clientFacingError(error, 'Erro ao carregar as unidades curriculares.'),
+      500
+    );
+  }
 }
 
 export async function POST(request: Request) {
-  const user = await getCurrentUser();
-  if (!user || user.role !== 'ADMIN') {
-    return NextResponse.json(
-      { error: 'Acesso restrito a administradores.' },
-      { status: 403 }
-    );
-  }
-
   try {
-    const body = await request.json();
-    const { name, year, semester } = body;
+    const guard = await requireAdmin();
+    if (guard.response) return guard.response;
 
-    const validYear =
-      typeof year === 'number' && Number.isInteger(year) && year >= 1;
-    const validSemester =
-      typeof semester === 'number' &&
-      Number.isInteger(semester) &&
-      semester >= 1 &&
-      semester <= 2;
+    const limited = limitOrNull(
+      `courses:${guard.user.id}`,
+      WRITE_LIMIT,
+      WRITE_WINDOW_MS
+    );
+    if (limited) return limited;
 
-    if (!name || !validYear || !validSemester) {
-      return NextResponse.json(
-        { error: 'Dados da Unidade Curricular inválidos.' },
-        { status: 400 }
+    const body = await readJsonObject(request);
+    const name = cleanText(body?.name, LIMITS.courseName);
+    const year = body?.year;
+    const semester = body?.semester;
+
+    if (!name || !isValidYear(year) || !isValidSemester(semester)) {
+      return jsonError(
+        'Dados inválidos. Confirma o nome, o ano e o semestre.',
+        400
       );
     }
 
     const course = await prisma.course.create({
-      data: {
-        name: name.trim(),
-        year,
-        semester,
-      },
+      data: { name, year, semester },
     });
 
-    return NextResponse.json({
-      id: course.id,
-      name: course.name,
-      year: course.year,
-      semester: course.semester,
-      created_at: course.createdAt.toISOString(),
-      materials_count: 0,
-    });
+    return NextResponse.json(serializeCourse(course));
   } catch (error) {
-    const message = clientFacingError(
-      error,
-      'Erro ao criar Unidade Curricular.'
+    logServerError('courses', error);
+    return jsonError(
+      clientFacingError(error, 'Erro ao criar a unidade curricular.'),
+      500
     );
-    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

@@ -1,84 +1,69 @@
 import { NextResponse } from 'next/server';
 import { createAndSendOtp } from '@/lib/auth/otp';
-import { rateLimit } from '@/lib/rate-limit';
+import {
+  jsonError,
+  limitByIp,
+  limitOrNull,
+  logServerError,
+  readJsonObject,
+} from '@/lib/api';
 import { clientFacingError } from '@/lib/http';
+import { canRequestLogin, normalizeEmail } from '@/lib/validation';
 
-// Max codes per email per window; prevents OTP churn on a victim's address.
+// Codes per address per window, so nobody can flood a student's inbox.
 const EMAIL_LIMIT = 5;
 const EMAIL_WINDOW_MS = 15 * 60 * 1000;
+// Codes per IP per window, so one client cannot cycle through addresses.
+const IP_LIMIT = 20;
+const IP_WINDOW_MS = 15 * 60 * 1000;
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
+    const ipLimited = limitByIp(request, 'login', IP_LIMIT, IP_WINDOW_MS);
+    if (ipLimited) return ipLimited;
 
-    if (!body.email) {
-      return NextResponse.json(
-        { error: 'O email é obrigatório.' },
-        { status: 400 }
+    const body = await readJsonObject(request);
+    const email = normalizeEmail(body?.email);
+
+    if (!email) {
+      return jsonError('Indica o teu email.', 400);
+    }
+
+    if (!canRequestLogin(email)) {
+      return jsonError(
+        'Este email não é válido. Usa o formato aXXXXX@ualg.pt.',
+        400
       );
     }
 
-    const email = (body.email as string).trim().toLowerCase();
-
-    const ualgEmailRegex = /^a\d+@ualg\.pt$/;
-    const adminEmails = (process.env.ADMIN_EMAILS || '')
-      .toLowerCase()
-      .split(',')
-      .map((e) => e.trim())
-      .filter(Boolean);
-
-    const isAllowed = ualgEmailRegex.test(email) || adminEmails.includes(email);
-
-    if (!isAllowed) {
-      return NextResponse.json(
-        {
-          error:
-            'Endereço de email inválido. Deve ser no formato aXXXXX@ualg.pt',
-        },
-        { status: 400 }
-      );
-    }
-
-    const { allowed, retryAfterMs } = rateLimit(
+    const emailLimited = limitOrNull(
       `login:${email}`,
       EMAIL_LIMIT,
       EMAIL_WINDOW_MS
     );
-    if (!allowed) {
-      const seconds = retryAfterMs
-        ? Math.ceil(retryAfterMs / 1000)
-        : EMAIL_WINDOW_MS / 1000;
-      return NextResponse.json(
-        {
-          error: `Demasiados pedidos para este email. Aguarda ${seconds}s.`,
-        },
-        { status: 429 }
-      );
-    }
+    if (emailLimited) return emailLimited;
 
     const result = await createAndSendOtp(email);
     if (!result.success) {
-      return NextResponse.json(
-        {
-          error: clientFacingError(
-            result.error,
-            'Erro ao enviar o código de confirmação.'
-          ),
-        },
-        { status: 500 }
+      logServerError('auth/login', result.error);
+      return jsonError(
+        clientFacingError(
+          result.error,
+          'Não conseguimos enviar o código. Tenta outra vez dentro de momentos.'
+        ),
+        500
       );
     }
 
     return NextResponse.json(
-      { message: 'Código de acesso enviado! Verifica o teu email.' },
-      { status: 200 }
+      { message: 'Enviámos-te um código. Vê o teu email.' },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (error) {
-    return NextResponse.json(
-      {
-        error: clientFacingError(error, 'Erro interno do servidor.'),
-      },
-      { status: 500 }
+    logServerError('auth/login', error);
+    return jsonError(
+      clientFacingError(error, 'Erro interno do servidor.'),
+      500
     );
   }
 }
