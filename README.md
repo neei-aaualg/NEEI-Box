@@ -309,34 +309,6 @@ as actions e a imagem base.
 O passo a passo para montar o Coolify está em
 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
-## Decisões de arquitetura
-
-**Servidor próprio em vez de SaaS.** O projeto começou com ficheiros no
-OneDrive, passou para Supabase e Vercel e acabou num servidor do NEEI com
-Coolify. Assim os dados e os ficheiros ficam com o núcleo e o custo é
-previsível. Em troca, backups e atualizações são responsabilidade nossa.
-
-**Uma só aplicação para páginas e API.** Um deploy, a mesma verificação de
-permissões em todo o lado e nenhuma chamada de rede entre frontend e backend.
-Escala na vertical, o que chega para um curso.
-
-**Login por código em vez de palavra-passe.** Não há palavras-passe para
-guardar nem para recuperar, e só quem tem email da UAlg entra. Depende do
-servidor de email estar a funcionar.
-
-**Sessões opacas em vez de JWT.** Terminar uma sessão é apagar uma linha. O
-custo é uma consulta à base de dados por pedido, que aqui não se nota.
-
-**Ficheiros em disco.** Um volume persistente do Coolify em `/app/uploads`.
-Não depende de mais nenhum serviço. A rota de ficheiros lê o ficheiro inteiro
-para memória, o que funciona com o limite de 50 MB.
-
-**Rate limiting em memória.** Sem Redis nem outro serviço. Funciona porque há
-uma instância; ver [Segurança](#segurança).
-
-**Tema sem biblioteca.** Um script no `<head>` aplica o tema antes de a
-página aparecer e um `useSyncExternalStore` mantém o botão em sincronia. São
-cerca de 120 linhas.
 
 ## Contribuir
 
