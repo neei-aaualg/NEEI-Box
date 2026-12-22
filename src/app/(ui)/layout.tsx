@@ -1,5 +1,5 @@
-import type { Metadata, Viewport } from 'next';
-import { Bricolage_Grotesque, Geist, Geist_Mono } from 'next/font/google';
+import type { Metadata } from 'next';
+import { Geist, Geist_Mono } from 'next/font/google';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { getCurrentUser } from '@/lib/auth/session';
@@ -8,12 +8,6 @@ import './globals.css';
 const geistSans = Geist({
   variable: '--font-geist-sans',
   subsets: ['latin'],
-});
-
-const bricolage = Bricolage_Grotesque({
-  variable: '--font-bricolage',
-  subsets: ['latin'],
-  weight: ['500', '600', '700', '800'],
 });
 
 const geistMono = Geist_Mono({
@@ -40,22 +34,16 @@ const themeInitScript = `(function () {
 
 export const metadata: Metadata = {
   title: {
-    default: 'NEEI-Box: apontamentos e exames de Engenharia Informática',
-    template: '%s | NEEI-Box',
+    default: 'NEEI-Box · Partilha de Materiais de Estudo',
+    template: '%s · NEEI-Box',
   },
   description:
-    'Resumos, exames resolvidos e slides partilhados pelos estudantes de Engenharia Informática da Universidade do Algarve, organizados por ano e semestre.',
+    'A plataforma do Núcleo de Estudantes de Engenharia Informática da Universidade do Algarve para partilhar apontamentos, exames e materiais de estudo entre estudantes.',
   icons: {
     icon: [{ url: '/neei-logo.png' }, { url: '/favicon.ico' }],
     apple: [{ url: '/neei-logo.png' }],
     shortcut: '/neei-logo.png',
   },
-};
-
-export const viewport: Viewport = {
-  width: 'device-width',
-  initialScale: 1,
-  viewportFit: 'cover',
 };
 
 export default async function RootLayout({
@@ -70,23 +58,19 @@ export default async function RootLayout({
     <html
       lang="pt"
       suppressHydrationWarning
-      className={`${geistSans.variable} ${geistMono.variable} ${bricolage.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <head>
         <meta name="theme-color" content="#ffffff" />
+        <meta
+          httpEquiv="Content-Security-Policy"
+          content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'"
+        />
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className="flex min-h-full flex-col bg-white font-sans text-zinc-900 dark:bg-night-950 dark:text-zinc-50">
-        <a
-          href="#conteudo"
-          className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-brand-900 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
-        >
-          Saltar para o conteúdo
-        </a>
         <Header user={user ? { email: user.email } : null} isAdmin={isAdmin} />
-        <main id="conteudo" className="flex-1">
-          {children}
-        </main>
+        <main className="flex-1">{children}</main>
         <Footer user={user ? { email: user.email } : null} />
       </body>
     </html>

@@ -8,7 +8,7 @@ import type { Course } from '@/lib/types';
 import CoursesManager from './CoursesManager';
 
 export const metadata: Metadata = {
-  title: 'Unidades curriculares',
+  title: 'Unidades Curriculares',
 };
 
 export default async function CoursesPage() {
