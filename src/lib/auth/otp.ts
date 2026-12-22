@@ -47,50 +47,50 @@ export async function createAndSendOtp(
   }
 }
 
+// Expected failures (no code, too many attempts, wrong code) come back as a
+// result with a message for the user. Anything unexpected, such as a database
+// error, is thrown so the route logs it and answers with a generic message.
 export async function verifyOtpCode(
   email: string,
   code: string
 ): Promise<{ success: boolean; error?: string }> {
-  try {
-    const normalizedEmail = email.trim().toLowerCase();
-    const tokenHash = hashOtp(code);
+  const normalizedEmail = email.trim().toLowerCase();
+  const tokenHash = hashOtp(code);
+  const expired = {
+    success: false,
+    error: 'Código expirado ou inexistente. Pede um novo.',
+  };
 
-    const tokenRecord = await prisma.otpToken.findFirst({
-      where: {
-        email: normalizedEmail,
-        expiresAt: { gt: new Date() },
-      },
-    });
+  const tokenRecord = await prisma.otpToken.findFirst({
+    where: {
+      email: normalizedEmail,
+      expiresAt: { gt: new Date() },
+    },
+  });
 
-    if (!tokenRecord) {
-      return {
-        success: false,
-        error: 'Código expirado ou inexistente. Pede um novo.',
-      };
-    }
+  if (!tokenRecord) return expired;
 
-    if (tokenRecord.attempts >= 5) {
-      await prisma.otpToken.delete({ where: { id: tokenRecord.id } });
-      return {
-        success: false,
-        error: 'Demasiadas tentativas falhadas. Pede um novo código.',
-      };
-    }
-
-    if (!constantTimeEqual(tokenRecord.tokenHash, tokenHash)) {
-      await prisma.otpToken.update({
-        where: { id: tokenRecord.id },
-        data: { attempts: { increment: 1 } },
-      });
-      return { success: false, error: 'Código incorreto.' };
-    }
-
-    // Codes are single use.
-    await prisma.otpToken.delete({ where: { id: tokenRecord.id } });
-    return { success: true };
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Falha na verificação.';
-    return { success: false, error: message };
+  if (tokenRecord.attempts >= 5) {
+    await prisma.otpToken.deleteMany({ where: { id: tokenRecord.id } });
+    return {
+      success: false,
+      error: 'Demasiadas tentativas falhadas. Pede um novo código.',
+    };
   }
+
+  if (!constantTimeEqual(tokenRecord.tokenHash, tokenHash)) {
+    // The attempts filter stops parallel guesses from going past the limit.
+    await prisma.otpToken.updateMany({
+      where: { id: tokenRecord.id, attempts: { lt: 5 } },
+      data: { attempts: { increment: 1 } },
+    });
+    return { success: false, error: 'Código incorreto.' };
+  }
+
+  // Codes are single use. If two requests race, only the one that deletes the
+  // row succeeds.
+  const { count } = await prisma.otpToken.deleteMany({
+    where: { id: tokenRecord.id },
+  });
+  return count === 1 ? { success: true } : expired;
 }

@@ -145,6 +145,18 @@ describe('POST /api/auth/verify', () => {
     expect((await res.json()).error).toBe('Código incorreto.');
   });
 
+  it('hides unexpected verification errors in production', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    otpMocks.verifyOtpCode.mockRejectedValue(
+      new Error('connect ECONNREFUSED db:5432')
+    );
+    const res = await verifyPOST(request(valid));
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toBe('Erro na autenticação.');
+    vi.unstubAllEnvs();
+  });
+
   it('uses a default message when verification gives none', async () => {
     otpMocks.verifyOtpCode.mockResolvedValue({ success: false });
     const res = await verifyPOST(request(valid));
