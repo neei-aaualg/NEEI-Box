@@ -12,7 +12,7 @@ push para main → GitHub Actions (formatação, lint, tipos, testes, build, Doc
                → health check em /api/health
 ```
 
-A imagem é construída a partir do `Dockerfile` da raiz (`node:22-alpine`,
+A imagem é construída a partir do `Dockerfile` da raiz (`node:26-alpine`,
 multi-stage, `output: 'standalone'`). Ao arrancar, o contentor corre
 `prisma migrate deploy` e depois o servidor Next.js. O Docker verifica
 `GET /api/health` a cada 30 segundos.

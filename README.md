@@ -13,7 +13,7 @@ Quem mantém o projeto é o Núcleo de Estudantes de Engenharia Informática
 tem mais de 500 materiais em 29 unidades curriculares.
 
 Feito com Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4,
-Prisma 6 e PostgreSQL, numa imagem Docker com Node.js 22.
+Prisma 6 e PostgreSQL, numa imagem Docker com Node.js 26.
 
 ## Índice
 
@@ -49,7 +49,7 @@ Prisma 6 e PostgreSQL, numa imagem Docker com Node.js 22.
 
 ## Começar em local
 
-Precisas de Node.js 22 ou mais recente e de um PostgreSQL. A forma mais
+Precisas de Node.js 22 ou mais recente (a produção e a CI usam o 26) e de um PostgreSQL. A forma mais
 simples de ter um PostgreSQL é com Docker:
 
 ```bash
