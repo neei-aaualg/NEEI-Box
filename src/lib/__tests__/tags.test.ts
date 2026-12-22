@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  isValidNewTagName,
   materialHasTag,
   normalizeTagName,
   parseTagNames,
@@ -74,5 +75,36 @@ describe('materialHasTag', () => {
 
   it('is false for materials without tags', () => {
     expect(materialHasTag({ tags: [] }, 'exame')).toBe(false);
+  });
+});
+
+describe('tag name safety', () => {
+  it('normalizes names to NFC, so composed and decomposed accents match', () => {
+    const decomposed = 'Fi\u0301sica';
+    expect(normalizeTagName(decomposed)).toBe('Física');
+    expect(parseTagNames([decomposed])).toEqual([
+      { name: 'Física', slug: 'fisica' },
+    ]);
+  });
+
+  it('rejects invisible characters and stray combining marks', () => {
+    expect(parseTagNames(['Exa\u200Bme'])).toBeNull();
+    expect(parseTagNames(['Exame\u0000'])).toBeNull();
+    expect(parseTagNames(['\u0301'])).toBeNull();
+  });
+
+  it('rejects names that are only accent symbols', () => {
+    expect(parseTagNames(['^'])).toBeNull();
+    expect(parseTagNames(['Exame', '`'])).toBeNull();
+  });
+
+  it('allows letters, digits, spaces and simple punctuation in new tags', () => {
+    expect(isValidNewTagName('Época de recurso')).toBe(true);
+    expect(isValidNewTagName('2.º semestre')).toBe(true);
+    expect(isValidNewTagName('C++ & SO-2 (v1.0) #3')).toBe(true);
+    expect(isValidNewTagName("D'Alembert")).toBe(true);
+    expect(isValidNewTagName('<script>')).toBe(false);
+    expect(isValidNewTagName('-Exame')).toBe(false);
+    expect(isValidNewTagName('Exame: 2025')).toBe(false);
   });
 });

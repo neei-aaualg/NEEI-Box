@@ -7,7 +7,20 @@ import { LIMITS } from '@/lib/validation';
 export type Tag = { name: string; slug: string };
 
 export function normalizeTagName(value: string): string {
-  return value.trim().replace(/\s+/g, ' ');
+  return value.normalize('NFC').trim().replace(/\s+/g, ' ');
+}
+
+// Invisible or control characters (\p{C}) and combining marks left over after
+// NFC (\p{M}) can make two tags look identical, so they are never accepted.
+const HIDDEN_CHARACTERS = /[\p{C}\p{M}]/u;
+
+// New tags may only use letters, digits, spaces and a little punctuation, and
+// must start with a letter or digit. Existing tags are matched by slug, so
+// names created before this rule keep working.
+const NEW_TAG_NAME = /^[\p{L}\p{N}][\p{L}\p{N} .'()+#&-]*$/u;
+
+export function isValidNewTagName(name: string): boolean {
+  return NEW_TAG_NAME.test(name);
 }
 
 export function tagSlug(name: string): string {
@@ -18,8 +31,8 @@ export function tagSlug(name: string): string {
 }
 
 // Validates the tag names sent with an upload. Returns null when a value is
-// not a string, a name is too long or there are too many tags. Empty names
-// and repeats are dropped.
+// not a string, a name is too long or has hidden characters, or there are too
+// many tags. Empty names and repeats are dropped.
 export function parseTagNames(values: unknown[]): Tag[] | null {
   const tags: Tag[] = [];
   const seen = new Set<string>();
@@ -29,9 +42,12 @@ export function parseTagNames(values: unknown[]): Tag[] | null {
 
     const name = normalizeTagName(value);
     if (!name) continue;
-    if (name.length > LIMITS.tagName) return null;
+    if (name.length > LIMITS.tagName || HIDDEN_CHARACTERS.test(name)) {
+      return null;
+    }
 
     const slug = tagSlug(name);
+    if (!slug) return null;
     if (seen.has(slug)) continue;
 
     seen.add(slug);

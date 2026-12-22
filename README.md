@@ -262,12 +262,19 @@ em `src/prisma/migrations/`.
 
 Apagar um utilizador apaga as suas sessões e materiais. Apagar uma unidade
 curricular apaga os seus materiais. Apagar um material apaga as suas ligações
-em `material_tags`, mas as etiquetas ficam em `tags` para outros materiais.
+em `material_tags`, mas as etiquetas ficam sempre em `tags`: nenhuma etiqueta é
+apagada automaticamente.
 
 Cada etiqueta tem um `name`, que é o que aparece no site, e um `slug` único:
 o nome em minúsculas, sem acentos e com os espaços normalizados. É o `slug`
 que impede duplicados como "Exame" e "exame ". Cada material pode ter até 10
 etiquetas, com até 40 caracteres cada.
+
+Os estudantes só podem usar etiquetas que já existem. Criar etiquetas novas fica
+para os administradores, para que um envio pendente ou rejeitado nunca defina o
+nome de uma etiqueta que os outros veem. Os nomes são normalizados para NFC e
+não podem ter caracteres invisíveis nem acentos soltos. As etiquetas novas só
+podem ter letras, números, espaços e `- . ' ( ) + # &`.
 
 ## CI e deploy
 

@@ -5,7 +5,7 @@ import { requireUser } from '@/lib/auth/guards';
 import { jsonError, limitOrNull, logServerError } from '@/lib/api';
 import { clientFacingError } from '@/lib/http';
 import { materialTagsInclude, serializeMaterial } from '@/lib/serializers';
-import { parseTagNames } from '@/lib/tags';
+import { isValidNewTagName, parseTagNames } from '@/lib/tags';
 import {
   getFileExtension,
   getFileType,
@@ -112,7 +112,32 @@ export async function POST(request: Request) {
       return jsonError('Unidade curricular não encontrada.', 404);
     }
 
+    // Students can only pick tags that already exist, as the upload form
+    // offers. Only admins create new ones, so a pending or rejected upload
+    // can never define a tag name that everyone else sees.
     const isAdmin = user.role === 'ADMIN';
+    if (tags.length > 0) {
+      const existing = await prisma.tag.findMany({
+        where: { slug: { in: tags.map((tag) => tag.slug) } },
+        select: { slug: true },
+      });
+      const known = new Set(existing.map((tag) => tag.slug));
+      const newTags = tags.filter((tag) => !known.has(tag.slug));
+
+      if (newTags.length > 0 && !isAdmin) {
+        return jsonError(
+          'Escolhe só etiquetas que já existem nesta lista.',
+          400
+        );
+      }
+      if (newTags.some((tag) => !isValidNewTagName(tag.name))) {
+        return jsonError(
+          "As etiquetas novas só podem ter letras, números, espaços e - . ' ( ) + # &.",
+          400
+        );
+      }
+    }
+
     const relativePath = `${user.id}/${crypto.randomUUID()}-${safeName}`;
 
     let stored: { storagePath: string; webUrl: string };
@@ -130,12 +155,14 @@ export async function POST(request: Request) {
         tags: {
           create: tags.map((tag, position) => ({
             position,
-            tag: {
-              connectOrCreate: {
-                where: { slug: tag.slug },
-                create: { name: tag.name, slug: tag.slug },
-              },
-            },
+            tag: isAdmin
+              ? {
+                  connectOrCreate: {
+                    where: { slug: tag.slug },
+                    create: { name: tag.name, slug: tag.slug },
+                  },
+                }
+              : { connect: { slug: tag.slug } },
           })),
         },
         storagePath: stored.storagePath,

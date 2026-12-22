@@ -4,6 +4,7 @@ const sessionMocks = vi.hoisted(() => ({ getCurrentUser: vi.fn() }));
 const prismaMocks = vi.hoisted(() => ({
   course: { findUnique: vi.fn() },
   material: { create: vi.fn() },
+  tag: { findMany: vi.fn() },
 }));
 const storageMocks = vi.hoisted(() => ({
   saveFileStream: vi.fn(),
@@ -77,7 +78,12 @@ beforeEach(() => {
     webUrl: `/api/files/${path}`,
   }));
   prismaMocks.material.create.mockResolvedValue(created);
+  prismaMocks.tag.findMany.mockResolvedValue([]);
 });
+
+function existingTags(...slugs: string[]) {
+  prismaMocks.tag.findMany.mockResolvedValue(slugs.map((slug) => ({ slug })));
+}
 
 describe('POST /api/materials/upload', () => {
   it('requires a session', async () => {
@@ -165,6 +171,7 @@ describe('POST /api/materials/upload', () => {
   });
 
   it('stores student uploads as pending under the user folder', async () => {
+    existingTags('teorica', 'exame');
     const res = await upload({
       ...baseFields,
       tags: [' Teórica ', 'Exame', 'exame', ''],
@@ -183,25 +190,13 @@ describe('POST /api/materials/upload', () => {
     });
     expect(prismaMocks.material.create.mock.calls[0][0].data.tags).toEqual({
       create: [
-        {
-          position: 0,
-          tag: {
-            connectOrCreate: {
-              where: { slug: 'teorica' },
-              create: { name: 'Teórica', slug: 'teorica' },
-            },
-          },
-        },
-        {
-          position: 1,
-          tag: {
-            connectOrCreate: {
-              where: { slug: 'exame' },
-              create: { name: 'Exame', slug: 'exame' },
-            },
-          },
-        },
+        { position: 0, tag: { connect: { slug: 'teorica' } } },
+        { position: 1, tag: { connect: { slug: 'exame' } } },
       ],
+    });
+    expect(prismaMocks.tag.findMany).toHaveBeenCalledWith({
+      where: { slug: { in: ['teorica', 'exame'] } },
+      select: { slug: true },
     });
     expect((await res.json()).message).toContain('aprovar');
   });
@@ -211,7 +206,62 @@ describe('POST /api/materials/upload', () => {
     expect((await upload({ ...baseFields, tags })).status).toBe(400);
   });
 
+  it('does not let students create new tags', async () => {
+    existingTags('exame');
+    const res = await upload({ ...baseFields, tags: ['Exame', 'Inventada'] });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('já existem');
+    expect(storageMocks.saveFileStream).not.toHaveBeenCalled();
+  });
+
+  it('lets admins create new tags', async () => {
+    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+    existingTags('exame');
+    await upload({ ...baseFields, tags: ['Exame', 'Época de recurso'] });
+    expect(prismaMocks.material.create.mock.calls[0][0].data.tags).toEqual({
+      create: [
+        {
+          position: 0,
+          tag: {
+            connectOrCreate: {
+              where: { slug: 'exame' },
+              create: { name: 'Exame', slug: 'exame' },
+            },
+          },
+        },
+        {
+          position: 1,
+          tag: {
+            connectOrCreate: {
+              where: { slug: 'epoca de recurso' },
+              create: { name: 'Época de recurso', slug: 'epoca de recurso' },
+            },
+          },
+        },
+      ],
+    });
+  });
+
+  it('refuses new tag names with symbols, even from admins', async () => {
+    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+    const res = await upload({ ...baseFields, tags: ['<script>'] });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('letras, números');
+  });
+
+  it('refuses tag names with hidden characters', async () => {
+    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+    const res = await upload({ ...baseFields, tags: ['Exa\u200Bme'] });
+    expect(res.status).toBe(400);
+  });
+
+  it('skips the tag lookup when there are no tags', async () => {
+    await upload();
+    expect(prismaMocks.tag.findMany).not.toHaveBeenCalled();
+  });
+
   it('returns the material with its tags', async () => {
+    existingTags('exame');
     prismaMocks.material.create.mockResolvedValue({
       ...created,
       tags: [
