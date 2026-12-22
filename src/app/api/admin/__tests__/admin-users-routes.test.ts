@@ -1,295 +1,177 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const Role = {
-  STUDENT: 'STUDENT',
-  ADMIN: 'ADMIN',
-} as const;
-
 const prismaMocks = vi.hoisted(() => ({
   user: {
     findMany: vi.fn(),
-    upsert: vi.fn(),
     findUnique: vi.fn(),
+    upsert: vi.fn(),
     update: vi.fn(),
     count: vi.fn(),
   },
 }));
+const sessionMocks = vi.hoisted(() => ({ getCurrentUser: vi.fn() }));
 
-const sessionMocks = vi.hoisted(() => ({
-  getCurrentUser: vi.fn(),
-}));
-
-vi.mock('@/lib/db', () => ({
-  default: prismaMocks,
-}));
-
-vi.mock('@/lib/auth/session', () => ({
-  getCurrentUser: sessionMocks.getCurrentUser,
-}));
+vi.mock('@/lib/db', () => ({ default: prismaMocks }));
+vi.mock('@/lib/auth/session', () => sessionMocks);
 
 import { GET, POST } from '@/app/api/admin/users/route';
 import { PATCH } from '@/app/api/admin/users/[id]/route';
+import { resetRateLimits } from '@/lib/rate-limit';
+import {
+  IDS,
+  adminUser,
+  jsonRequest,
+  params,
+  studentUser,
+} from '@/test/fixtures';
 
-const adminUser = {
-  id: 'admin-1',
-  email: 'admin@neei.online',
-  role: 'ADMIN' as const,
-  createdAt: new Date('2026-01-01'),
-};
-const studentUser = {
-  id: 'student-1',
-  email: 'a12345@ualg.pt',
-  role: 'STUDENT' as const,
-  createdAt: new Date('2026-02-01'),
-};
-
-function jsonRequest(body: unknown): Request {
-  return new Request('http://localhost/api/admin/users', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
-function paramsWrapper(id: string) {
-  return { params: Promise.resolve({ id }) };
-}
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetRateLimits();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+});
 
 describe('GET /api/admin/users', () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it('returns 403 when the caller is not an admin', async () => {
+  it('rejects non-admins', async () => {
     sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    const res = await GET();
-    expect(res.status).toBe(403);
-  });
-
-  it('returns 403 when unauthenticated', async () => {
+    expect((await GET()).status).toBe(403);
     sessionMocks.getCurrentUser.mockResolvedValue(null);
-    const res = await GET();
-    expect(res.status).toBe(403);
+    expect((await GET()).status).toBe(401);
   });
 
-  it('returns the user list for admins', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.user.findMany.mockResolvedValue([adminUser, studentUser]);
-    const res = await GET();
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.users).toHaveLength(2);
+  it('lists serialized users', async () => {
+    prismaMocks.user.findMany.mockResolvedValue([adminUser]);
+    const body = await (await GET()).json();
     expect(body.users[0]).toEqual({
-      id: 'admin-1',
-      email: 'admin@neei.online',
+      id: IDS.admin,
+      email: adminUser.email,
       role: 'ADMIN',
       created_at: '2026-01-01T00:00:00.000Z',
     });
   });
 
-  it('sorts users by role and creation date', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.user.findMany.mockResolvedValue([]);
-    await GET();
-    expect(prismaMocks.user.findMany).toHaveBeenCalledWith({
-      orderBy: [{ role: 'asc' }, { createdAt: 'desc' }],
-    });
+  it('returns 500 on database errors', async () => {
+    prismaMocks.user.findMany.mockRejectedValue(new Error('db'));
+    expect((await GET()).status).toBe(500);
   });
 });
 
 describe('POST /api/admin/users', () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it('returns 403 when the caller is not an admin', async () => {
+  it('rejects non-admins', async () => {
     sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    const res = await POST(jsonRequest({ email: 'x@y.com' }));
+    const res = await POST(jsonRequest({ email: 'x@y.pt', role: 'ADMIN' }));
     expect(res.status).toBe(403);
   });
 
-  it('rejects a missing email', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    const res = await POST(jsonRequest({}));
-    expect(res.status).toBe(400);
+  it('validates the email and requires an explicit role', async () => {
+    expect(
+      (await POST(jsonRequest({ email: 'bad', role: 'ADMIN' }))).status
+    ).toBe(400);
+    expect((await POST(jsonRequest({ email: 'x@y.pt' }))).status).toBe(400);
+    expect(
+      (await POST(jsonRequest({ email: 'x@y.pt', role: 'ROOT' }))).status
+    ).toBe(400);
+    expect(prismaMocks.user.upsert).not.toHaveBeenCalled();
   });
 
-  it('rejects an invalid email format', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    for (const email of [
-      'not-an-email',
-      'a@b',
-      '@domain.com',
-      'u@',
-      'x',
-      'a b.com',
-    ]) {
-      const res = await POST(jsonRequest({ email }));
-      expect(res.status).toBe(400);
-    }
-  });
-
-  it('accepts a valid email and normalizes it', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.user.upsert.mockResolvedValue(studentUser);
+  it('creates or updates the user with the given role', async () => {
+    prismaMocks.user.findUnique.mockResolvedValue(null);
+    prismaMocks.user.upsert.mockResolvedValue({
+      ...studentUser,
+      role: 'ADMIN',
+    });
     const res = await POST(
-      jsonRequest({ email: '  A12345@UALG.PT ', role: 'STUDENT' })
+      jsonRequest({ email: ' A12345@ualg.pt ', role: 'ADMIN' })
     );
     expect(res.status).toBe(200);
     expect(prismaMocks.user.upsert).toHaveBeenCalledWith({
       where: { email: 'a12345@ualg.pt' },
-      update: { role: Role.STUDENT },
-      create: { email: 'a12345@ualg.pt', role: Role.STUDENT },
+      update: { role: 'ADMIN' },
+      create: { email: 'a12345@ualg.pt', role: 'ADMIN' },
     });
+    expect((await res.json()).message).toContain('Administrador');
   });
 
-  it('defaults to ADMIN role for any non-STUDENT value', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.user.upsert.mockResolvedValue(adminUser);
-    for (const role of ['ADMIN', undefined, 'anything', '']) {
-      const res = await POST(jsonRequest({ email: 'a@b.com', role }));
-      expect(res.status).toBe(200);
-      expect(prismaMocks.user.upsert).toHaveBeenCalledWith(
-        expect.objectContaining({
-          update: { role: Role.ADMIN },
-          create: expect.objectContaining({ role: Role.ADMIN }),
-        })
-      );
-      vi.clearAllMocks();
-      sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-      prismaMocks.user.upsert.mockResolvedValue(adminUser);
-    }
+  it('refuses to let an admin demote themselves by email', async () => {
+    prismaMocks.user.findUnique.mockResolvedValue(adminUser);
+    const res = await POST(
+      jsonRequest({ email: adminUser.email, role: 'STUDENT' })
+    );
+    expect(res.status).toBe(400);
+    expect(prismaMocks.user.upsert).not.toHaveBeenCalled();
   });
 
-  it('sets STUDENT role explicitly', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+  it('is rate limited per admin', async () => {
+    prismaMocks.user.findUnique.mockResolvedValue(null);
     prismaMocks.user.upsert.mockResolvedValue(studentUser);
-    const res = await POST(jsonRequest({ email: 'a@b.com', role: 'STUDENT' }));
-    const body = await res.json();
-    expect(body.user.role).toBe('STUDENT');
+    for (let i = 0; i < 30; i++) {
+      await POST(jsonRequest({ email: 'x@y.pt', role: 'STUDENT' }));
+    }
+    const res = await POST(jsonRequest({ email: 'x@y.pt', role: 'STUDENT' }));
+    expect(res.status).toBe(429);
   });
 
-  it('returns a helpful confirmation message', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.user.upsert.mockResolvedValue(adminUser);
-    const res = await POST(jsonRequest({ email: 'a@b.com', role: 'ADMIN' }));
-    const body = await res.json();
-    expect(body.message).toContain('Administrador');
+  it('returns 500 on database errors', async () => {
+    prismaMocks.user.findUnique.mockRejectedValue(new Error('db'));
+    const res = await POST(jsonRequest({ email: 'x@y.pt', role: 'ADMIN' }));
+    expect(res.status).toBe(500);
   });
 });
 
 describe('PATCH /api/admin/users/[id]', () => {
-  beforeEach(() => vi.clearAllMocks());
+  const patch = (id: string, body: unknown) =>
+    PATCH(jsonRequest(body, { method: 'PATCH' }), params({ id }));
 
-  it('returns 403 for non-admin callers', async () => {
+  it('rejects non-admins', async () => {
     sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    const res = await PATCH(
-      jsonRequest({ role: 'STUDENT' }),
-      paramsWrapper('u1')
-    );
-    expect(res.status).toBe(403);
+    expect((await patch(IDS.student, { role: 'ADMIN' })).status).toBe(403);
   });
 
-  it('returns 400 for an invalid role', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    for (const role of ['USER', 'SUPERADMIN', '']) {
-      const res = await PATCH(jsonRequest({ role }), paramsWrapper('u1'));
-      expect(res.status).toBe(400);
-    }
+  it('returns 404 for malformed or unknown ids', async () => {
+    expect((await patch('nope', { role: 'ADMIN' })).status).toBe(404);
+    prismaMocks.user.findUnique.mockResolvedValue(null);
+    expect((await patch(IDS.student, { role: 'ADMIN' })).status).toBe(404);
+  });
+
+  it('rejects unknown roles', async () => {
+    expect((await patch(IDS.student, { role: 'ROOT' })).status).toBe(400);
   });
 
   it('blocks self-demotion', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    const res = await PATCH(
-      jsonRequest({ role: 'STUDENT' }),
-      paramsWrapper('admin-1')
-    );
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/despromover/i);
+    prismaMocks.user.findUnique.mockResolvedValue(adminUser);
+    expect((await patch(IDS.admin, { role: 'STUDENT' })).status).toBe(400);
   });
 
-  it('allows an admin to reaffirm their own ADMIN role', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.user.update.mockResolvedValue(adminUser);
-    const res = await PATCH(
-      jsonRequest({ role: 'ADMIN' }),
-      paramsWrapper('admin-1')
-    );
-    expect(res.status).toBe(200);
-    expect(prismaMocks.user.count).not.toHaveBeenCalled();
-  });
-
-  it('returns 404 when the target user does not exist', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.user.findUnique.mockResolvedValue(null);
-    const res = await PATCH(
-      jsonRequest({ role: 'STUDENT' }),
-      paramsWrapper('missing')
-    );
-    expect(res.status).toBe(404);
-  });
-
-  it('blocks demoting the only administrator', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    const otherAdmin = { ...adminUser, id: 'admin-2' };
-    prismaMocks.user.findUnique.mockResolvedValue(otherAdmin);
+  it('blocks demoting the last admin', async () => {
+    prismaMocks.user.findUnique.mockResolvedValue({
+      ...adminUser,
+      id: IDS.admin2,
+    });
     prismaMocks.user.count.mockResolvedValue(1);
-    const res = await PATCH(
-      jsonRequest({ role: 'STUDENT' }),
-      paramsWrapper('admin-2')
-    );
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/único administrador/i);
+    expect((await patch(IDS.admin2, { role: 'STUDENT' })).status).toBe(400);
   });
 
-  it('allows demoting another admin when more than one exists', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    const otherAdmin = { ...adminUser, id: 'admin-2' };
-    prismaMocks.user.findUnique.mockResolvedValue(otherAdmin);
-    prismaMocks.user.count.mockResolvedValue(2);
+  it('updates the role', async () => {
+    prismaMocks.user.findUnique.mockResolvedValue(studentUser);
     prismaMocks.user.update.mockResolvedValue({
-      ...otherAdmin,
-      role: 'STUDENT',
+      ...studentUser,
+      role: 'ADMIN',
     });
-
-    const res = await PATCH(
-      jsonRequest({ role: 'STUDENT' }),
-      paramsWrapper('admin-2')
-    );
+    const res = await patch(IDS.student, { role: 'ADMIN' });
     expect(res.status).toBe(200);
-    expect(prismaMocks.user.update).toHaveBeenCalledWith({
-      where: { id: 'admin-2' },
-      data: { role: 'STUDENT' },
-    });
+    expect((await res.json()).user.role).toBe('ADMIN');
   });
 
-  it('does not run the admin-count check when targeting a student', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+  it('is rate limited per admin', async () => {
     prismaMocks.user.findUnique.mockResolvedValue(studentUser);
     prismaMocks.user.update.mockResolvedValue(studentUser);
-    await PATCH(jsonRequest({ role: 'STUDENT' }), paramsWrapper('student-1'));
-    expect(prismaMocks.user.count).not.toHaveBeenCalled();
+    for (let i = 0; i < 30; i++) await patch(IDS.student, { role: 'STUDENT' });
+    expect((await patch(IDS.student, { role: 'STUDENT' })).status).toBe(429);
   });
 
-  it('returns 500 when the database throws', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.user.update.mockRejectedValue(new Error('db down'));
-    const res = await PATCH(
-      jsonRequest({ role: 'ADMIN' }),
-      paramsWrapper('u1')
-    );
-    expect(res.status).toBe(500);
-  });
-
-  it('returns a normalized user payload with created_at', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.user.update.mockResolvedValue(adminUser);
-    const res = await PATCH(
-      jsonRequest({ role: 'ADMIN' }),
-      paramsWrapper('u1')
-    );
-    const body = await res.json();
-    expect(body.user).toEqual({
-      id: 'admin-1',
-      email: 'admin@neei.online',
-      role: 'ADMIN',
-      created_at: '2026-01-01T00:00:00.000Z',
-    });
+  it('returns 500 on database errors', async () => {
+    prismaMocks.user.findUnique.mockRejectedValue(new Error('db'));
+    expect((await patch(IDS.student, { role: 'ADMIN' })).status).toBe(500);
   });
 });

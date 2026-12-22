@@ -1,87 +1,80 @@
 import { NextResponse } from 'next/server';
+import { Role } from '@prisma/client';
 import { verifyOtpCode } from '@/lib/auth/otp';
 import { createSession } from '@/lib/auth/session';
 import prisma from '@/lib/db';
-import { Role } from '@prisma/client';
-import { rateLimit } from '@/lib/rate-limit';
+import {
+  jsonError,
+  limitByIp,
+  limitOrNull,
+  logServerError,
+  readJsonObject,
+} from '@/lib/api';
 import { clientFacingError } from '@/lib/http';
+import {
+  OTP_REGEX,
+  canRequestLogin,
+  getAdminEmails,
+  normalizeEmail,
+} from '@/lib/validation';
 
-// Max verification attempts per email per window; forces attackers to request
-// a new code (and hit the login rate limit) before brute-forcing further.
+// Attempts per address per window. Together with the per-code attempt cap in
+// verifyOtpCode this makes guessing a 6-digit code impractical.
 const VERIFY_LIMIT = 10;
 const VERIFY_WINDOW_MS = 15 * 60 * 1000;
+const IP_LIMIT = 30;
+const IP_WINDOW_MS = 15 * 60 * 1000;
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
-    const email = (body.email as string)?.trim().toLowerCase();
-    const token = (body.token as string)?.trim();
+    const ipLimited = limitByIp(request, 'verify', IP_LIMIT, IP_WINDOW_MS);
+    if (ipLimited) return ipLimited;
+
+    const body = await readJsonObject(request);
+    const email = normalizeEmail(body?.email);
+    const token = typeof body?.token === 'string' ? body.token.trim() : '';
 
     if (!email || !token) {
-      return NextResponse.json(
-        { error: 'Email e código são obrigatórios.' },
-        { status: 400 }
-      );
+      return jsonError('Indica o email e o código.', 400);
     }
 
-    const { allowed, retryAfterMs } = rateLimit(
+    if (!canRequestLogin(email) || !OTP_REGEX.test(token)) {
+      return jsonError('Código inválido ou expirado. Pede um novo.', 400);
+    }
+
+    const emailLimited = limitOrNull(
       `verify:${email}`,
       VERIFY_LIMIT,
       VERIFY_WINDOW_MS
     );
-    if (!allowed) {
-      const seconds = retryAfterMs
-        ? Math.ceil(retryAfterMs / 1000)
-        : VERIFY_WINDOW_MS / 1000;
-      return NextResponse.json(
-        {
-          error: `Demasiadas tentativas para este email. Aguarda ${seconds}s.`,
-        },
-        { status: 429 }
-      );
-    }
+    if (emailLimited) return emailLimited;
 
     const verification = await verifyOtpCode(email, token);
     if (!verification.success) {
-      return NextResponse.json(
-        {
-          error:
-            verification.error ||
-            'Código inválido ou expirado. Tenta novamente.',
-        },
-        { status: 400 }
+      return jsonError(
+        verification.error || 'Código inválido ou expirado. Pede um novo.',
+        400
       );
     }
 
-    // Determine initial role
-    const adminEmails = (process.env.ADMIN_EMAILS || '')
-      .toLowerCase()
-      .split(',')
-      .map((e) => e.trim())
-      .filter(Boolean);
-
-    const initialRole: Role = adminEmails.includes(email)
+    const initialRole: Role = getAdminEmails().includes(email)
       ? Role.ADMIN
       : Role.STUDENT;
 
-    // Get or create user profile
     const user = await prisma.user.upsert({
       where: { email },
       update: {},
-      create: {
-        email,
-        role: initialRole,
-      },
+      create: { email, role: initialRole },
     });
 
-    // Create session cookie
     await createSession(user.id);
 
-    return NextResponse.json({ success: true });
-  } catch (error) {
     return NextResponse.json(
-      { error: clientFacingError(error, 'Erro na autenticação.') },
-      { status: 500 }
+      { success: true },
+      { headers: { 'Cache-Control': 'no-store' } }
     );
+  } catch (error) {
+    logServerError('auth/verify', error);
+    return jsonError(clientFacingError(error, 'Erro na autenticação.'), 500);
   }
 }

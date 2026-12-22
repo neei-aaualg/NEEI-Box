@@ -27,8 +27,7 @@ const prismaMocks = vi.hoisted(() => {
       deleteMany: vi.fn(),
       create: vi.fn(),
       findFirst: vi.fn(),
-      update: vi.fn(),
-      delete: vi.fn(),
+      updateMany: vi.fn(),
     },
     token,
     now: () => new Date(),
@@ -175,24 +174,24 @@ describe('verifyOtpCode', () => {
     prismaMocks.otpToken.findFirst.mockResolvedValue(
       prismaMocks.token({ attempts: 5, tokenHash: 'hash' })
     );
-    prismaMocks.otpToken.delete.mockResolvedValue({});
+    prismaMocks.otpToken.deleteMany.mockResolvedValue({ count: 1 });
     const result = await verifyOtpCode('a12345@ualg.pt', '123456');
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Demasiadas tentativas/i);
-    expect(prismaMocks.otpToken.delete).toHaveBeenCalledWith({
+    expect(prismaMocks.otpToken.deleteMany).toHaveBeenCalledWith({
       where: { id: 'token-1' },
     });
   });
 
-  it('increments attempts on a wrong code', async () => {
+  it('increments attempts on a wrong code, capped at the limit', async () => {
     prismaMocks.otpToken.findFirst.mockResolvedValue(
       prismaMocks.token({ attempts: 1, tokenHash: 'different' })
     );
-    prismaMocks.otpToken.update.mockResolvedValue({});
+    prismaMocks.otpToken.updateMany.mockResolvedValue({ count: 1 });
     const result = await verifyOtpCode('a12345@ualg.pt', '999999');
     expect(result).toEqual({ success: false, error: 'Código incorreto.' });
-    expect(prismaMocks.otpToken.update).toHaveBeenCalledWith({
-      where: { id: 'token-1' },
+    expect(prismaMocks.otpToken.updateMany).toHaveBeenCalledWith({
+      where: { id: 'token-1', attempts: { lt: 5 } },
       data: { attempts: { increment: 1 } },
     });
   });
@@ -201,11 +200,23 @@ describe('verifyOtpCode', () => {
     prismaMocks.otpToken.findFirst.mockResolvedValue(
       prismaMocks.token({ tokenHash: sha256('123456'), attempts: 0 })
     );
-    prismaMocks.otpToken.delete.mockResolvedValue({});
+    prismaMocks.otpToken.deleteMany.mockResolvedValue({ count: 1 });
     const result = await verifyOtpCode('a12345@ualg.pt', '123456');
     expect(result).toEqual({ success: true });
-    expect(prismaMocks.otpToken.delete).toHaveBeenCalledWith({
+    expect(prismaMocks.otpToken.deleteMany).toHaveBeenCalledWith({
       where: { id: 'token-1' },
+    });
+  });
+
+  it('refuses a correct code that a parallel request already used', async () => {
+    prismaMocks.otpToken.findFirst.mockResolvedValue(
+      prismaMocks.token({ tokenHash: sha256('123456'), attempts: 0 })
+    );
+    prismaMocks.otpToken.deleteMany.mockResolvedValue({ count: 0 });
+    const result = await verifyOtpCode('a12345@ualg.pt', '123456');
+    expect(result).toEqual({
+      success: false,
+      error: 'Código expirado ou inexistente. Pede um novo.',
     });
   });
 
@@ -213,24 +224,15 @@ describe('verifyOtpCode', () => {
     prismaMocks.otpToken.findFirst.mockResolvedValue(
       prismaMocks.token({ tokenHash: sha256('123456'), attempts: 0 })
     );
-    prismaMocks.otpToken.delete.mockResolvedValue({});
+    prismaMocks.otpToken.deleteMany.mockResolvedValue({ count: 1 });
     const result = await verifyOtpCode('a12345@ualg.pt', '  123456  ');
     expect(result.success).toBe(true);
   });
 
-  it('returns a failure response when prisma throws', async () => {
+  it('throws unexpected errors so the route can hide them', async () => {
     prismaMocks.otpToken.findFirst.mockRejectedValue(new Error('db down'));
-    const result = await verifyOtpCode('a12345@ualg.pt', '123456');
-    expect(result.success).toBe(false);
-    expect(result.error).toBe('db down');
-  });
-
-  it('returns a generic error for non-Error exceptions', async () => {
-    prismaMocks.otpToken.findFirst.mockRejectedValue('boom');
-    const result = await verifyOtpCode('a12345@ualg.pt', '123456');
-    expect(result).toEqual({
-      success: false,
-      error: 'Falha na verificação.',
-    });
+    await expect(verifyOtpCode('a12345@ualg.pt', '123456')).rejects.toThrow(
+      'db down'
+    );
   });
 });

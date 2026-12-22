@@ -1,55 +1,70 @@
 import { NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/auth/session';
 import prisma from '@/lib/db';
-import { Role } from '@prisma/client';
+import { requireAdmin } from '@/lib/auth/guards';
+import {
+  jsonError,
+  limitOrNull,
+  logServerError,
+  readJsonObject,
+} from '@/lib/api';
 import { clientFacingError } from '@/lib/http';
+import { isEmail, normalizeEmail } from '@/lib/validation';
+import {
+  checkRoleChange,
+  parseRole,
+  roleLabel,
+  serializeUser,
+} from '@/lib/users';
+
+const WRITE_LIMIT = 30;
+const WRITE_WINDOW_MS = 60_000;
 
 export async function GET() {
   try {
-    const user = await getCurrentUser();
-    if (!user || user.role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Não autorizado.' }, { status: 403 });
-    }
+    const guard = await requireAdmin();
+    if (guard.response) return guard.response;
 
     const users = await prisma.user.findMany({
       orderBy: [{ role: 'asc' }, { createdAt: 'desc' }],
     });
 
-    return NextResponse.json({
-      users: users.map((u) => ({
-        id: u.id,
-        email: u.email,
-        role: u.role,
-        created_at: u.createdAt.toISOString(),
-      })),
-    });
+    return NextResponse.json({ users: users.map(serializeUser) });
   } catch (error) {
-    const msg = clientFacingError(error, 'Erro ao obter utilizadores.');
-    return NextResponse.json({ error: msg }, { status: 500 });
+    logServerError('admin/users', error);
+    return jsonError(
+      clientFacingError(error, 'Erro ao obter utilizadores.'),
+      500
+    );
   }
 }
 
 export async function POST(request: Request) {
   try {
-    const currentUser = await getCurrentUser();
-    if (!currentUser || currentUser.role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Não autorizado.' }, { status: 403 });
+    const guard = await requireAdmin();
+    if (guard.response) return guard.response;
+
+    const limited = limitOrNull(
+      `admin-users:${guard.user.id}`,
+      WRITE_LIMIT,
+      WRITE_WINDOW_MS
+    );
+    if (limited) return limited;
+
+    const body = await readJsonObject(request);
+    const email = normalizeEmail(body?.email);
+    const role = parseRole(body?.role);
+
+    if (!email || !isEmail(email)) {
+      return jsonError('Esse email não parece válido.', 400);
     }
 
-    const body = await request.json();
-    const email = (body.email as string)?.trim().toLowerCase();
-
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return NextResponse.json(
-        {
-          error:
-            'Email inválido. Certifica-te de introduzir um endereço correto.',
-        },
-        { status: 400 }
-      );
+    if (!role) {
+      return jsonError('Escolhe um cargo: ADMIN ou STUDENT.', 400);
     }
 
-    const role: Role = body.role === 'STUDENT' ? Role.STUDENT : Role.ADMIN;
+    const existing = await prisma.user.findUnique({ where: { email } });
+    const check = await checkRoleChange(guard.user, existing, role);
+    if (!check.ok) return jsonError(check.error, 400);
 
     const user = await prisma.user.upsert({
       where: { email },
@@ -58,16 +73,14 @@ export async function POST(request: Request) {
     });
 
     return NextResponse.json({
-      user: {
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        created_at: user.createdAt.toISOString(),
-      },
-      message: `Utilizador ${email} definido como ${role === 'ADMIN' ? 'Administrador' : 'Estudante'}.`,
+      user: serializeUser(user),
+      message: `${email} é agora ${roleLabel(role)}.`,
     });
   } catch (error) {
-    const msg = clientFacingError(error, 'Erro ao atualizar utilizador.');
-    return NextResponse.json({ error: msg }, { status: 500 });
+    logServerError('admin/users', error);
+    return jsonError(
+      clientFacingError(error, 'Erro ao atualizar utilizador.'),
+      500
+    );
   }
 }

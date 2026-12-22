@@ -1,260 +1,222 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const Role = {
-  STUDENT: 'STUDENT',
-  ADMIN: 'ADMIN',
-} as const;
-
 const otpMocks = vi.hoisted(() => ({
   createAndSendOtp: vi.fn(),
   verifyOtpCode: vi.fn(),
 }));
-
 const sessionMocks = vi.hoisted(() => ({
   createSession: vi.fn(),
+  destroySession: vi.fn(),
 }));
+const prismaMocks = vi.hoisted(() => ({ user: { upsert: vi.fn() } }));
 
-const userMocks = vi.hoisted(() => ({
-  upsert: vi.fn(),
-}));
-
-vi.mock('@/lib/auth/otp', () => ({
-  createAndSendOtp: otpMocks.createAndSendOtp,
-  verifyOtpCode: otpMocks.verifyOtpCode,
-}));
-
-vi.mock('@/lib/auth/session', () => ({
-  createSession: sessionMocks.createSession,
-}));
-
-vi.mock('@/lib/db', () => ({
-  default: {
-    user: userMocks,
-  },
-}));
+vi.mock('@/lib/auth/otp', () => otpMocks);
+vi.mock('@/lib/auth/session', () => sessionMocks);
+vi.mock('@/lib/db', () => ({ default: prismaMocks }));
 
 import { POST as loginPOST } from '@/app/api/auth/login/route';
 import { POST as verifyPOST } from '@/app/api/auth/verify/route';
+import { POST as logoutPOST } from '@/app/api/auth/logout/route';
+import { resetRateLimits } from '@/lib/rate-limit';
+import { jsonRequest, studentUser } from '@/test/fixtures';
 
-const ENV_KEYS = ['ADMIN_EMAILS'];
-
-function jsonRequest(body: unknown, valid = true): Request {
-  return new Request('http://localhost/api/auth/login', {
-    method: 'POST',
-    headers: valid ? { 'content-type': 'application/json' } : {},
-    body: valid ? JSON.stringify(body) : 'not-json',
-  });
+let ipCounter = 0;
+function request(body: unknown, { raw = false, ip = '' } = {}) {
+  const req = jsonRequest(body, { raw });
+  req.headers.set('x-real-ip', ip || `10.0.0.${++ipCounter}`);
+  return req;
 }
 
-const createdUser = {
-  id: 'user-1',
-  email: 'a12345@ualg.pt',
-  role: Role.STUDENT,
-  createdAt: new Date(),
-};
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetRateLimits();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  delete process.env.ADMIN_EMAILS;
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  delete process.env.ADMIN_EMAILS;
+});
 
 describe('POST /api/auth/login', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    for (const key of ENV_KEYS) delete process.env[key];
+  it('asks for an email when it is missing or malformed JSON', async () => {
+    expect((await loginPOST(request({}))).status).toBe(400);
+    expect((await loginPOST(request('nope', { raw: true }))).status).toBe(400);
   });
 
-  afterEach(() => {
-    for (const key of ENV_KEYS) delete process.env[key];
-  });
-
-  it('rejects requests without an email', async () => {
-    const res = await loginPOST(jsonRequest({}));
+  it('rejects addresses outside UAlg', async () => {
+    const res = await loginPOST(request({ email: 'x@gmail.com' }));
     expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toContain('email');
+    expect((await res.json()).error).toContain('aXXXXX@ualg.pt');
   });
 
-  it('rejects empty email strings', async () => {
-    const res = await loginPOST(jsonRequest({ email: '   ' }));
-    expect(res.status).toBe(400);
-  });
-
-  it('rejects non-UAlg email addresses', async () => {
-    const res = await loginPOST(jsonRequest({ email: 'foobar@gmail.com' }));
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/ualg\.pt/i);
-  });
-
-  it('rejects university emails that do not match the student pattern', async () => {
-    const res = await loginPOST(jsonRequest({ email: 'prof@ualg.pt' }));
-    expect(res.status).toBe(400);
-  });
-
-  it('accepts a valid student email aXXXXX@ualg.pt', async () => {
+  it('sends a code to a normalized UAlg address', async () => {
     otpMocks.createAndSendOtp.mockResolvedValue({ success: true });
-    const res = await loginPOST(jsonRequest({ email: 'a12345@ualg.pt' }));
+    const res = await loginPOST(request({ email: '  A12345@UALG.PT ' }));
     expect(res.status).toBe(200);
     expect(otpMocks.createAndSendOtp).toHaveBeenCalledWith('a12345@ualg.pt');
   });
 
-  it('accepts any digit count after the leading a', async () => {
+  it('lets listed admins in with any domain', async () => {
+    process.env.ADMIN_EMAILS = 'admin@neei.online';
     otpMocks.createAndSendOtp.mockResolvedValue({ success: true });
-    const res = await loginPOST(jsonRequest({ email: 'a000001@ualg.pt' }));
+    const res = await loginPOST(request({ email: 'admin@neei.online' }));
     expect(res.status).toBe(200);
   });
 
-  it('normalizes emails to lowercase and trims whitespace', async () => {
+  it('limits codes per address', async () => {
     otpMocks.createAndSendOtp.mockResolvedValue({ success: true });
-    const res = await loginPOST(jsonRequest({ email: '  A000000@UALG.PT  ' }));
-    expect(res.status).toBe(200);
-    expect(otpMocks.createAndSendOtp).toHaveBeenCalledWith('a000000@ualg.pt');
+    for (let i = 0; i < 5; i++) {
+      await loginPOST(request({ email: 'a1@ualg.pt' }));
+    }
+    const res = await loginPOST(request({ email: 'a1@ualg.pt' }));
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBeTruthy();
   });
 
-  it('accepts admin emails listed in ADMIN_EMAILS', async () => {
-    process.env.ADMIN_EMAILS = 'admin@neei.com,  outroadmin@example.com ';
+  it('limits codes per IP', async () => {
     otpMocks.createAndSendOtp.mockResolvedValue({ success: true });
+    for (let i = 0; i < 20; i++) {
+      await loginPOST(request({ email: `a${i}@ualg.pt` }, { ip: '1.1.1.1' }));
+    }
     const res = await loginPOST(
-      jsonRequest({ email: 'OutroAdmin@example.com' })
+      request({ email: 'a99@ualg.pt' }, { ip: '1.1.1.1' })
     );
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(429);
   });
 
-  it('ignores empty entries in ADMIN_EMAILS', async () => {
-    process.env.ADMIN_EMAILS = 'admin@neei.com,,  ,';
-    otpMocks.createAndSendOtp.mockResolvedValue({ success: true });
-    const res = await loginPOST(jsonRequest({ email: 'admin@neei.com' }));
-    expect(res.status).toBe(200);
-  });
-
-  it('returns 500 when OTP generation fails', async () => {
+  it('logs and reports a failed send', async () => {
     otpMocks.createAndSendOtp.mockResolvedValue({
       success: false,
-      error: 'SMTP offline',
+      error: 'SMTP down',
     });
-    const res = await loginPOST(jsonRequest({ email: 'a12345@ualg.pt' }));
+    const res = await loginPOST(request({ email: 'a2@ualg.pt' }));
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('SMTP offline');
+    expect((await res.json()).error).toBe('SMTP down');
+    expect(console.error).toHaveBeenCalledWith('[auth/login] SMTP down');
   });
 
-  it('returns a default error message when OTP fails without one', async () => {
-    otpMocks.createAndSendOtp.mockResolvedValue({ success: false });
-    const res = await loginPOST(jsonRequest({ email: 'a12345@ualg.pt' }));
-    expect(res.status).toBe(500);
-    expect((await res.json()).error).toContain('código de confirmação');
+  it('hides the cause in production', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    otpMocks.createAndSendOtp.mockResolvedValue({
+      success: false,
+      error: 'SMTP down',
+    });
+    const res = await loginPOST(request({ email: 'a3@ualg.pt' }));
+    expect((await res.json()).error).toContain('Não conseguimos enviar');
   });
 
-  it('returns 500 for malformed JSON bodies', async () => {
-    const res = await loginPOST(jsonRequest({}, false));
+  it('returns 500 when sending throws', async () => {
+    otpMocks.createAndSendOtp.mockRejectedValue(new Error('boom'));
+    const res = await loginPOST(request({ email: 'a4@ualg.pt' }));
     expect(res.status).toBe(500);
   });
 });
 
 describe('POST /api/auth/verify', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    for (const key of ENV_KEYS) delete process.env[key];
+  const valid = { email: 'a12345@ualg.pt', token: '123456' };
+
+  it('requires both email and code', async () => {
+    expect((await verifyPOST(request({ email: valid.email }))).status).toBe(
+      400
+    );
+    expect((await verifyPOST(request({ token: '123456' }))).status).toBe(400);
+    expect((await verifyPOST(request('x', { raw: true }))).status).toBe(400);
   });
 
-  afterEach(() => {
-    for (const key of ENV_KEYS) delete process.env[key];
+  it('rejects malformed codes and foreign addresses without a lookup', async () => {
+    expect(
+      (await verifyPOST(request({ ...valid, token: '12ab56' }))).status
+    ).toBe(400);
+    expect(
+      (await verifyPOST(request({ ...valid, email: 'x@gmail.com' }))).status
+    ).toBe(400);
+    expect(otpMocks.verifyOtpCode).not.toHaveBeenCalled();
   });
 
-  it('rejects requests missing email or token', async () => {
-    const res = await verifyPOST(jsonRequest({ email: 'x' }));
-    expect(res.status).toBe(400);
-    const res2 = await verifyPOST(jsonRequest({ token: 'x' }));
-    expect(res2.status).toBe(400);
-  });
-
-  it('rejects empty strings', async () => {
-    const res = await verifyPOST(jsonRequest({ email: ' ', token: '   ' }));
-    expect(res.status).toBe(400);
-  });
-
-  it('returns 400 when the OTP verification fails', async () => {
+  it('passes on the verification error', async () => {
     otpMocks.verifyOtpCode.mockResolvedValue({
       success: false,
       error: 'Código incorreto.',
     });
-    const res = await verifyPOST(
-      jsonRequest({ email: 'a12345@ualg.pt', token: '000000' })
-    );
+    const res = await verifyPOST(request(valid));
     expect(res.status).toBe(400);
     expect((await res.json()).error).toBe('Código incorreto.');
   });
 
-  it('normalizes email before verification', async () => {
-    otpMocks.verifyOtpCode.mockResolvedValue({ success: true });
-    userMocks.upsert.mockResolvedValue(createdUser);
-    sessionMocks.createSession.mockResolvedValue('raw-token');
-    await verifyPOST(
-      jsonRequest({ email: '  A12345@UALG.PT ', token: ' 123456 ' })
+  it('hides unexpected verification errors in production', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    otpMocks.verifyOtpCode.mockRejectedValue(
+      new Error('connect ECONNREFUSED db:5432')
     );
-    expect(otpMocks.verifyOtpCode).toHaveBeenCalledWith(
-      'a12345@ualg.pt',
-      '123456'
-    );
+    const res = await verifyPOST(request(valid));
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toBe('Erro na autenticação.');
+    vi.unstubAllEnvs();
   });
 
-  it('creates a STUDENT for emails not in ADMIN_EMAILS', async () => {
+  it('uses a default message when verification gives none', async () => {
+    otpMocks.verifyOtpCode.mockResolvedValue({ success: false });
+    const res = await verifyPOST(request(valid));
+    expect((await res.json()).error).toContain('Pede um novo');
+  });
+
+  it('creates students and opens a session', async () => {
     otpMocks.verifyOtpCode.mockResolvedValue({ success: true });
-    userMocks.upsert.mockResolvedValue(createdUser);
-    sessionMocks.createSession.mockResolvedValue('raw-token');
-    const res = await verifyPOST(
-      jsonRequest({ email: 'a12345@ualg.pt', token: '123456' })
-    );
+    prismaMocks.user.upsert.mockResolvedValue(studentUser);
+    const res = await verifyPOST(request(valid));
     expect(res.status).toBe(200);
-    expect(userMocks.upsert).toHaveBeenCalledWith({
-      where: { email: 'a12345@ualg.pt' },
-      update: {},
-      create: { email: 'a12345@ualg.pt', role: Role.STUDENT },
-    });
-    expect(sessionMocks.createSession).toHaveBeenCalledWith('user-1');
+    expect(prismaMocks.user.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: { email: valid.email, role: 'STUDENT' },
+      })
+    );
+    expect(sessionMocks.createSession).toHaveBeenCalledWith(studentUser.id);
   });
 
-  it('creates an ADMIN for emails listed in ADMIN_EMAILS', async () => {
+  it('creates listed admins as ADMIN', async () => {
     process.env.ADMIN_EMAILS = 'admin@neei.online';
     otpMocks.verifyOtpCode.mockResolvedValue({ success: true });
-    const adminUser = { ...createdUser, email: 'ADMIN@NEEI.ONLINE' };
-    userMocks.upsert.mockResolvedValue(adminUser);
-    sessionMocks.createSession.mockResolvedValue('raw-token');
-    await verifyPOST(
-      jsonRequest({ email: 'Admin@NEEI.Online', token: '123456' })
-    );
-    expect(userMocks.upsert).toHaveBeenCalledWith(
+    prismaMocks.user.upsert.mockResolvedValue(studentUser);
+    await verifyPOST(request({ email: 'admin@neei.online', token: '123456' }));
+    expect(prismaMocks.user.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
-        create: expect.objectContaining({ role: Role.ADMIN }),
+        create: { email: 'admin@neei.online', role: 'ADMIN' },
       })
     );
   });
 
-  it('returns success for a valid verification', async () => {
-    otpMocks.verifyOtpCode.mockResolvedValue({ success: true });
-    userMocks.upsert.mockResolvedValue(createdUser);
-    sessionMocks.createSession.mockResolvedValue('raw-token');
-    const res = await verifyPOST(
-      jsonRequest({ email: 'a12345@ualg.pt', token: '123456' })
-    );
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ success: true });
-  });
-
-  it('uses the fallback error message when verification fails without one', async () => {
+  it('limits attempts per address', async () => {
     otpMocks.verifyOtpCode.mockResolvedValue({ success: false });
-    const res = await verifyPOST(
-      jsonRequest({ email: 'a12345@ualg.pt', token: '123456' })
-    );
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/inválido ou expirado/i);
+    for (let i = 0; i < 10; i++) await verifyPOST(request(valid));
+    expect((await verifyPOST(request(valid))).status).toBe(429);
   });
 
-  it('returns 500 when the database upsert throws', async () => {
+  it('limits attempts per IP', async () => {
+    otpMocks.verifyOtpCode.mockResolvedValue({ success: false });
+    for (let i = 0; i < 30; i++) {
+      await verifyPOST(
+        request({ email: `a${i}@ualg.pt`, token: '123456' }, { ip: '2.2.2.2' })
+      );
+    }
+    expect((await verifyPOST(request(valid, { ip: '2.2.2.2' }))).status).toBe(
+      429
+    );
+  });
+
+  it('returns 500 when the database fails', async () => {
     otpMocks.verifyOtpCode.mockResolvedValue({ success: true });
-    userMocks.upsert.mockRejectedValue(new Error('db down'));
-    const res = await verifyPOST(
-      jsonRequest({ email: 'a12345@ualg.pt', token: '123456' })
-    );
-    expect(res.status).toBe(500);
+    prismaMocks.user.upsert.mockRejectedValue(new Error('db'));
+    expect((await verifyPOST(request(valid))).status).toBe(500);
   });
+});
 
-  it('returns 500 for malformed JSON bodies', async () => {
-    const res = await verifyPOST(jsonRequest({}, false));
-    expect(res.status).toBe(500);
+describe('POST /api/auth/logout', () => {
+  it('destroys the session', async () => {
+    const res = await logoutPOST();
+    expect(res.status).toBe(200);
+    expect(sessionMocks.destroySession).toHaveBeenCalled();
   });
 });

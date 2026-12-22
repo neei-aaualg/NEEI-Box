@@ -82,6 +82,34 @@ const INLINE_SAFE_IMAGE_EXTENSIONS = [
   'bmp',
 ];
 
+// Executables and installers have no place in a study-material library and
+// are a common malware vector, so they are refused at upload time.
+export const BLOCKED_UPLOAD_EXTENSIONS = [
+  'exe',
+  'msi',
+  'bat',
+  'cmd',
+  'com',
+  'scr',
+  'pif',
+  'cpl',
+  'ps1',
+  'vbs',
+  'vbe',
+  'wsf',
+  'jar',
+  'apk',
+  'dmg',
+  'iso',
+  'lnk',
+  'dll',
+  'sys',
+];
+
+export function isBlockedUploadExtension(ext: string): boolean {
+  return BLOCKED_UPLOAD_EXTENSIONS.includes(ext.toLowerCase());
+}
+
 export function isActiveContentExtension(ext: string): boolean {
   return ACTIVE_CONTENT_EXTENSIONS.includes(ext.toLowerCase());
 }
@@ -143,7 +171,7 @@ export function sanitizeFileName(fileName: string): string {
 
   const cleaned = normalized
     .replace(/[^A-Za-z0-9._-]+/g, '_')
-    .replace(/^_+|_+$/g, '');
+    .replace(/^[_.]+|[_.]+$/g, '');
 
   if (!cleaned || /^\.+$/.test(cleaned)) return 'ficheiro';
 
@@ -152,6 +180,8 @@ export function sanitizeFileName(fileName: string): string {
 
   const extMatch = /(\.[a-z0-9]+)$/i.exec(cleaned);
   const ext = extMatch ? extMatch[1] : '';
-  const base = cleaned.slice(0, MAX_LENGTH - ext.length);
+  // Strip again after the cut so a truncated name never ends in '.exe.' or
+  // leaves a dangling separator before the real extension.
+  const base = cleaned.slice(0, MAX_LENGTH - ext.length).replace(/[_.]+$/, '');
   return `${base}${ext}`;
 }

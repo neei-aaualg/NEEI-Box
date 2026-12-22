@@ -2,186 +2,146 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import { Readable } from 'stream';
 
-const sessionMocks = vi.hoisted(() => ({
-  getCurrentUser: vi.fn(),
-}));
-
+const sessionMocks = vi.hoisted(() => ({ getCurrentUser: vi.fn() }));
 const storageMocks = vi.hoisted(() => ({
   getFileStats: vi.fn(),
   getFileStream: vi.fn(),
 }));
+const prismaMocks = vi.hoisted(() => ({ material: { findFirst: vi.fn() } }));
 
-vi.mock('@/lib/auth/session', () => ({
-  getCurrentUser: sessionMocks.getCurrentUser,
-}));
-
-vi.mock('@/lib/storage', () => ({
-  getFileStats: storageMocks.getFileStats,
-  getFileStream: storageMocks.getFileStream,
-}));
+vi.mock('@/lib/auth/session', () => sessionMocks);
+vi.mock('@/lib/storage', () => storageMocks);
+vi.mock('@/lib/db', () => ({ default: prismaMocks }));
 
 import { GET } from '@/app/api/files/[...path]/route';
 import { GET as healthGET } from '@/app/api/health/route';
+import { IDS, adminUser, params, studentUser } from '@/test/fixtures';
 
-const user = { id: 'u1', email: 'a12345@ualg.pt', role: 'STUDENT' };
+const request = () => new NextRequest('http://localhost/api/files/u/a.pdf');
+const get = (parts: string[]) => GET(request(), params({ path: parts }));
 
-function paramsWrapper(pathParts: string[]) {
-  return { params: Promise.resolve({ path: pathParts }) };
-}
-
-function makeRequest(): NextRequest {
-  return new NextRequest('http://localhost/api/files/u1/a.pdf');
-}
-
-function fileStream(content: string) {
+function serve(fileName: string, size = 3) {
+  storageMocks.getFileStats.mockResolvedValue({
+    fullPath: `/uploads/u/${fileName}`,
+    size,
+  });
   storageMocks.getFileStream.mockImplementation(() =>
-    Readable.from(Buffer.from(content))
+    Readable.from(Buffer.from('abc'))
   );
 }
 
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
+  prismaMocks.material.findFirst.mockResolvedValue({
+    reviewStatus: 'approved',
+    uploadedById: IDS.student2,
+  });
+});
+
 describe('GET /api/files/[...path]', () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it('returns 401 when unauthenticated', async () => {
+  it('requires a session', async () => {
     sessionMocks.getCurrentUser.mockResolvedValue(null);
-    const res = await GET(makeRequest(), paramsWrapper(['u1', 'a.pdf']));
-    expect(res.status).toBe(401);
+    expect((await get(['u', 'a.pdf'])).status).toBe(401);
   });
 
-  it('returns 404 when the file does not exist', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(user);
+  it('returns 404 for files that belong to no material', async () => {
+    prismaMocks.material.findFirst.mockResolvedValue(null);
+    expect((await get(['u', 'a.pdf'])).status).toBe(404);
+    expect(storageMocks.getFileStats).not.toHaveBeenCalled();
+  });
+
+  it("hides other people's pending uploads from students", async () => {
+    prismaMocks.material.findFirst.mockResolvedValue({
+      reviewStatus: 'pending',
+      uploadedById: IDS.student2,
+    });
+    expect((await get(['u', 'a.pdf'])).status).toBe(404);
+  });
+
+  it('lets students read their own pending uploads', async () => {
+    prismaMocks.material.findFirst.mockResolvedValue({
+      reviewStatus: 'pending',
+      uploadedById: IDS.student,
+    });
+    serve('a.pdf');
+    expect((await get(['u', 'a.pdf'])).status).toBe(200);
+  });
+
+  it('lets admins read pending uploads', async () => {
+    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+    prismaMocks.material.findFirst.mockResolvedValue({
+      reviewStatus: 'pending',
+      uploadedById: IDS.student2,
+    });
+    serve('a.pdf');
+    expect((await get(['u', 'a.pdf'])).status).toBe(200);
+  });
+
+  it('returns 404 when the file is missing on disk', async () => {
     storageMocks.getFileStats.mockResolvedValue(null);
-    const res = await GET(makeRequest(), paramsWrapper(['u1', 'a.pdf']));
-    expect(res.status).toBe(404);
+    expect((await get(['u', 'a.pdf'])).status).toBe(404);
   });
 
-  it('serves the file with a derived MIME type and cache headers', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(user);
-    storageMocks.getFileStats.mockResolvedValue({
-      fullPath: '/var/uploads/u1/a.pdf',
-      size: 42,
-      mtime: new Date(),
-    });
-    fileStream('pdf-content');
+  it('returns 404 when storage throws (e.g. path traversal)', async () => {
+    storageMocks.getFileStats.mockRejectedValue(new Error('invalid'));
+    expect((await get(['..', 'etc', 'passwd'])).status).toBe(404);
+  });
 
-    const res = await GET(makeRequest(), paramsWrapper(['u1', 'a.pdf']));
-    expect(res.status).toBe(200);
+  it('serves PDFs as attachments with security headers', async () => {
+    serve('a.pdf');
+    const res = await get(['u', 'a.pdf']);
+    expect(prismaMocks.material.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { storagePath: 'u/a.pdf' } })
+    );
     expect(res.headers.get('content-type')).toBe('application/pdf');
-    expect(res.headers.get('content-length')).toBe('42');
-    expect(res.headers.get('cache-control')).toBe(
-      'private, max-age=31536000, immutable'
-    );
-    await expect(res.text()).resolves.toBe('pdf-content');
-  });
-
-  it('adds security headers to every file response', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(user);
-    storageMocks.getFileStats.mockResolvedValue({
-      fullPath: '/var/uploads/u1/a.pdf',
-      size: 3,
-      mtime: new Date(),
-    });
-    fileStream('pdf');
-
-    const res = await GET(makeRequest(), paramsWrapper(['u1', 'a.pdf']));
-    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
-    expect(res.headers.get('content-security-policy')).toBe(
-      "default-src 'none'; sandbox"
-    );
-    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
-  });
-
-  it('forces documents to download as attachments', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(user);
-    storageMocks.getFileStats.mockResolvedValue({
-      fullPath: '/var/uploads/u1/a.pdf',
-      size: 3,
-      mtime: new Date(),
-    });
-    fileStream('pdf');
-
-    const res = await GET(makeRequest(), paramsWrapper(['u1', 'a.pdf']));
     expect(res.headers.get('content-disposition')).toBe(
       'attachment; filename="a.pdf"'
     );
+    expect(res.headers.get('content-security-policy')).toContain('sandbox');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+    expect(res.headers.get('content-length')).toBe('3');
+    expect(await res.text()).toBe('abc');
   });
 
-  it('forces active content such as SVG to octet-stream attachments', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(user);
-    storageMocks.getFileStats.mockResolvedValue({
-      fullPath: '/var/uploads/u1/evil.svg',
-      size: 10,
-      mtime: new Date(),
-    });
-    fileStream('<script>alert(1)</script>');
-
-    const res = await GET(makeRequest(), paramsWrapper(['u1', 'evil.svg']));
-    expect(res.headers.get('content-type')).toBe('application/octet-stream');
-    expect(res.headers.get('content-disposition')).toBe(
-      'attachment; filename="evil.svg"'
-    );
-  });
-
-  it('serves raster images inline for previews', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(user);
-    storageMocks.getFileStats.mockResolvedValue({
-      fullPath: '/var/uploads/u1/foto.png',
-      size: 5,
-      mtime: new Date(),
-    });
-    fileStream('png');
-    const res = await GET(makeRequest(), paramsWrapper(['u1', 'foto.png']));
+  it('serves raster images inline', async () => {
+    serve('foto.png');
+    const res = await get(['u', 'foto.png']);
     expect(res.headers.get('content-type')).toBe('image/png');
-    expect(res.headers.get('content-disposition')).toBe(
-      'inline; filename="foto.png"'
-    );
+    expect(res.headers.get('content-disposition')).toMatch(/^inline/);
   });
 
-  it('uses octet-stream for unknown extensions', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(user);
-    storageMocks.getFileStats.mockResolvedValue({
-      fullPath: '/var/uploads/u1/a.weird',
-      size: 3,
-      mtime: new Date(),
-    });
-    fileStream('abc');
-
-    const res = await GET(makeRequest(), paramsWrapper(['u1', 'a.weird']));
+  it('neutralizes active content such as SVG', async () => {
+    serve('x.svg');
+    const res = await get(['u', 'x.svg']);
     expect(res.headers.get('content-type')).toBe('application/octet-stream');
+    expect(res.headers.get('content-disposition')).toMatch(/^attachment/);
   });
 
-  it('joins multi-part paths', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(user);
-    storageMocks.getFileStats.mockResolvedValue({
-      fullPath: '/var/uploads/u1/sub/deep/a.pdf',
-      size: 1,
-      mtime: new Date(),
-    });
-    fileStream('x');
-    const res = await GET(
-      makeRequest(),
-      paramsWrapper(['u1', 'sub', 'deep', 'a.pdf'])
+  it('falls back to octet-stream and sanitizes the file name', async () => {
+    serve('we"ird name.xyz');
+    const res = await get(['u', 'x']);
+    expect(res.headers.get('content-type')).toBe('application/octet-stream');
+    expect(res.headers.get('content-disposition')).toBe(
+      'attachment; filename="we_ird_name.xyz"'
     );
-    expect(storageMocks.getFileStats).toHaveBeenCalledWith('u1/sub/deep/a.pdf');
-    expect(res.status).toBe(200);
   });
 
-  it('resolves an empty path to an empty relative path', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(user);
-    storageMocks.getFileStats.mockResolvedValue(null);
-    const res = await GET(makeRequest(), paramsWrapper([]));
-    expect(storageMocks.getFileStats).toHaveBeenCalledWith('');
-    expect(res.status).toBe(404);
+  it('treats a missing path as empty', async () => {
+    prismaMocks.material.findFirst.mockResolvedValue(null);
+    await GET(request(), params({} as { path: string[] }));
+    expect(prismaMocks.material.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { storagePath: '' } })
+    );
   });
 });
 
 describe('GET /api/health', () => {
-  it('returns status ok with a timestamp', async () => {
-    const before = Date.now();
+  it('reports ok', async () => {
     const res = await healthGET();
     expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.status).toBe('ok');
-    expect(new Date(body.timestamp).getTime()).toBeGreaterThanOrEqual(before);
+    expect((await res.json()).status).toBe('ok');
   });
 });

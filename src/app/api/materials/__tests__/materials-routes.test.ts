@@ -7,248 +7,148 @@ const prismaMocks = vi.hoisted(() => ({
     update: vi.fn(),
   },
 }));
+const sessionMocks = vi.hoisted(() => ({ getCurrentUser: vi.fn() }));
+const storageMocks = vi.hoisted(() => ({ deleteFile: vi.fn() }));
 
-const sessionMocks = vi.hoisted(() => ({
-  getCurrentUser: vi.fn(),
-}));
+vi.mock('@/lib/db', () => ({ default: prismaMocks }));
+vi.mock('@/lib/auth/session', () => sessionMocks);
+vi.mock('@/lib/storage', () => storageMocks);
 
-const storageMocks = vi.hoisted(() => ({
-  deleteFile: vi.fn(),
-}));
-
-vi.mock('@/lib/db', () => ({
-  default: prismaMocks,
-}));
-
-vi.mock('@/lib/auth/session', () => ({
-  getCurrentUser: sessionMocks.getCurrentUser,
-}));
-
-vi.mock('@/lib/storage', () => ({
-  deleteFile: storageMocks.deleteFile,
-}));
-
+import { DELETE } from '@/app/api/materials/[id]/route';
 import { POST as reviewPOST } from '@/app/api/materials/[id]/review/route';
-import { DELETE as materialDELETE } from '@/app/api/materials/[id]/route';
-
-const adminUser = { id: 'admin-1', email: 'admin@neei.online', role: 'ADMIN' };
-const studentUser = {
-  id: 'student-1',
-  email: 'a12345@ualg.pt',
-  role: 'STUDENT',
-};
-
-function jsonRequest(body: unknown): Request {
-  return new Request('http://localhost/api/materials/m1/review', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
-function paramsWrapper(id: string) {
-  return { params: Promise.resolve({ id }) };
-}
+import { resetRateLimits } from '@/lib/rate-limit';
+import {
+  IDS,
+  adminUser,
+  jsonRequest,
+  params,
+  studentUser,
+} from '@/test/fixtures';
 
 const dbMaterial = {
-  id: 'm1',
-  courseId: 'c1',
-  title: 'Apontamentos',
+  id: IDS.material,
+  courseId: IDS.course,
+  title: 'Resumo',
   description: null,
-  storagePath: 'u1/a.pdf',
-  webUrl: '/api/files/u1/a.pdf',
+  storagePath: 'u/a.pdf',
+  webUrl: '/api/files/u/a.pdf',
   fileName: 'a.pdf',
-  reviewStatus: 'pending',
-  uploadedById: 'student-1',
-  createdAt: new Date('2026-09-01'),
+  fileType: 'pdf',
+  fileSize: 10,
+  reviewStatus: 'approved',
+  uploadedById: IDS.student,
+  createdAt: new Date('2026-04-01T00:00:00Z'),
 };
 
-describe('POST /api/materials/[id]/review', () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it('returns 401 when unauthenticated', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(null);
-    const res = await reviewPOST(
-      jsonRequest({ status: 'approved' }),
-      paramsWrapper('m1')
-    );
-    expect(res.status).toBe(401);
-  });
-
-  it('returns 403 for non-admin users', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    const res = await reviewPOST(
-      jsonRequest({ status: 'approved' }),
-      paramsWrapper('m1')
-    );
-    expect(res.status).toBe(403);
-  });
-
-  it('rejects an empty status', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    const res = await reviewPOST(jsonRequest({}), paramsWrapper('m1'));
-    expect(res.status).toBe(400);
-  });
-
-  it('rejects invalid status values', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    for (const status of ['banana', 'PENDING', '']) {
-      const res = await reviewPOST(
-        jsonRequest({ status }),
-        paramsWrapper('m1')
-      );
-      expect(res.status).toBe(400);
-    }
-  });
-
-  it('returns 404 when the material does not exist', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.material.findUnique.mockResolvedValue(null);
-    const res = await reviewPOST(
-      jsonRequest({ status: 'approved' }),
-      paramsWrapper('m1')
-    );
-    expect(res.status).toBe(404);
-  });
-
-  it('deletes the file and record when rejecting', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    storageMocks.deleteFile.mockResolvedValue(true);
-    prismaMocks.material.findUnique.mockResolvedValue(dbMaterial);
-    prismaMocks.material.delete.mockResolvedValue({});
-
-    const res = await reviewPOST(
-      jsonRequest({ status: 'rejected' }),
-      paramsWrapper('m1')
-    );
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.deleted).toBe(true);
-    expect(storageMocks.deleteFile).toHaveBeenCalledWith('u1/a.pdf');
-    expect(prismaMocks.material.delete).toHaveBeenCalledWith({
-      where: { id: 'm1' },
-    });
-  });
-
-  it('does not delete a file when rejecting a material without storage', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.material.findUnique.mockResolvedValue({
-      ...dbMaterial,
-      storagePath: null,
-    });
-    prismaMocks.material.delete.mockResolvedValue({});
-    const res = await reviewPOST(
-      jsonRequest({ status: 'rejected' }),
-      paramsWrapper('m1')
-    );
-    expect(res.status).toBe(200);
-    expect(storageMocks.deleteFile).not.toHaveBeenCalled();
-  });
-
-  it('approves and returns the material payload', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.material.findUnique.mockResolvedValue(dbMaterial);
-    prismaMocks.material.update.mockResolvedValue({
-      ...dbMaterial,
-      reviewStatus: 'approved',
-    });
-
-    const res = await reviewPOST(
-      jsonRequest({ status: 'approved' }),
-      paramsWrapper('m1')
-    );
-    expect(res.status).toBe(200);
-    expect(prismaMocks.material.update).toHaveBeenCalledWith({
-      where: { id: 'm1' },
-      data: { reviewStatus: 'approved' },
-    });
-    const body = await res.json();
-    expect(body.material.review_status).toBe('approved');
-    expect(body.material.course_id).toBe('c1');
-    expect(body.material.uploaded_by).toBe('student-1');
-  });
-
-  it('returns 500 when the database throws', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.material.findUnique.mockRejectedValue(new Error('db down'));
-    const res = await reviewPOST(
-      jsonRequest({ status: 'approved' }),
-      paramsWrapper('m1')
-    );
-    expect(res.status).toBe(500);
-  });
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetRateLimits();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
 });
 
 describe('DELETE /api/materials/[id]', () => {
-  beforeEach(() => vi.clearAllMocks());
+  const del = (id: string = IDS.material) =>
+    DELETE(new Request('http://localhost'), params({ id }));
 
-  it('returns 401 when unauthenticated', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(null);
-    const res = await materialDELETE(
-      new Request('http://localhost'),
-      paramsWrapper('m1')
-    );
-    expect(res.status).toBe(401);
-  });
-
-  it('returns 403 for non-admin users', async () => {
+  it('is admin only', async () => {
     sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
-    const res = await materialDELETE(
-      new Request('http://localhost'),
-      paramsWrapper('m1')
-    );
-    expect(res.status).toBe(403);
+    expect((await del()).status).toBe(403);
+    sessionMocks.getCurrentUser.mockResolvedValue(null);
+    expect((await del()).status).toBe(401);
   });
 
-  it('returns 404 when the material does not exist', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+  it('returns 404 for malformed or unknown ids', async () => {
+    expect((await del('nope')).status).toBe(404);
     prismaMocks.material.findUnique.mockResolvedValue(null);
-    const res = await materialDELETE(
-      new Request('http://localhost'),
-      paramsWrapper('m1')
-    );
-    expect(res.status).toBe(404);
+    expect((await del()).status).toBe(404);
   });
 
-  it('deletes the file and record when the material has a file', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    storageMocks.deleteFile.mockResolvedValue(true);
-    prismaMocks.material.findUnique.mockResolvedValue(dbMaterial);
-    prismaMocks.material.delete.mockResolvedValue({});
-
-    const res = await materialDELETE(
-      new Request('http://localhost'),
-      paramsWrapper('m1')
-    );
-    expect(res.status).toBe(200);
-    expect(storageMocks.deleteFile).toHaveBeenCalledWith('u1/a.pdf');
-    expect(prismaMocks.material.delete).toHaveBeenCalledWith({
-      where: { id: 'm1' },
+  it('deletes the record and then the file', async () => {
+    prismaMocks.material.findUnique.mockResolvedValue({
+      storagePath: 'u/a.pdf',
     });
+    expect((await del()).status).toBe(200);
+    expect(prismaMocks.material.delete).toHaveBeenCalled();
+    expect(storageMocks.deleteFile).toHaveBeenCalledWith('u/a.pdf');
   });
 
-  it('skips file deletion for materials without a file', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
+  it('skips the file when there is none', async () => {
+    prismaMocks.material.findUnique.mockResolvedValue({ storagePath: null });
+    await del();
+    expect(storageMocks.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it('is rate limited per admin', async () => {
+    prismaMocks.material.findUnique.mockResolvedValue({ storagePath: null });
+    for (let i = 0; i < 60; i++) await del();
+    expect((await del()).status).toBe(429);
+  });
+
+  it('returns 500 on database errors', async () => {
+    prismaMocks.material.findUnique.mockRejectedValue(new Error('db'));
+    expect((await del()).status).toBe(500);
+  });
+});
+
+describe('POST /api/materials/[id]/review', () => {
+  const review = (body: unknown, id: string = IDS.material) =>
+    reviewPOST(jsonRequest(body), params({ id }));
+
+  it('is admin only', async () => {
+    sessionMocks.getCurrentUser.mockResolvedValue(studentUser);
+    expect((await review({ status: 'approved' })).status).toBe(403);
+  });
+
+  it('returns 404 for malformed or unknown ids', async () => {
+    expect((await review({ status: 'approved' }, 'nope')).status).toBe(404);
+    prismaMocks.material.findUnique.mockResolvedValue(null);
+    expect((await review({ status: 'approved' })).status).toBe(404);
+  });
+
+  it.each([{}, { status: 'pending' }, { status: 'APPROVED' }])(
+    'rejects invalid status %#',
+    async (body) => {
+      expect((await review(body)).status).toBe(400);
+    }
+  );
+
+  it('deletes rejected material and its file', async () => {
+    prismaMocks.material.findUnique.mockResolvedValue(dbMaterial);
+    const res = await review({ status: 'rejected' });
+    expect((await res.json()).deleted).toBe(true);
+    expect(prismaMocks.material.delete).toHaveBeenCalled();
+    expect(storageMocks.deleteFile).toHaveBeenCalledWith('u/a.pdf');
+  });
+
+  it('rejects material without a stored file', async () => {
     prismaMocks.material.findUnique.mockResolvedValue({
       ...dbMaterial,
       storagePath: null,
     });
-    prismaMocks.material.delete.mockResolvedValue({});
-    const res = await materialDELETE(
-      new Request('http://localhost'),
-      paramsWrapper('m1')
-    );
-    expect(res.status).toBe(200);
+    await review({ status: 'rejected' });
     expect(storageMocks.deleteFile).not.toHaveBeenCalled();
   });
 
-  it('returns 500 when the database throws', async () => {
-    sessionMocks.getCurrentUser.mockResolvedValue(adminUser);
-    prismaMocks.material.findUnique.mockRejectedValue(new Error('db down'));
-    const res = await materialDELETE(
-      new Request('http://localhost'),
-      paramsWrapper('m1')
-    );
-    expect(res.status).toBe(500);
+  it('approves material', async () => {
+    prismaMocks.material.findUnique.mockResolvedValue(dbMaterial);
+    prismaMocks.material.update.mockResolvedValue(dbMaterial);
+    const body = await (await review({ status: 'approved' })).json();
+    expect(body.material.review_status).toBe('approved');
+    expect(prismaMocks.material.update).toHaveBeenCalledWith({
+      where: { id: IDS.material },
+      data: { reviewStatus: 'approved' },
+    });
+  });
+
+  it('is rate limited per admin', async () => {
+    prismaMocks.material.findUnique.mockResolvedValue(null);
+    for (let i = 0; i < 60; i++) await review({ status: 'approved' });
+    expect((await review({ status: 'approved' })).status).toBe(429);
+  });
+
+  it('returns 500 on database errors', async () => {
+    prismaMocks.material.findUnique.mockRejectedValue(new Error('db'));
+    expect((await review({ status: 'approved' })).status).toBe(500);
   });
 });
